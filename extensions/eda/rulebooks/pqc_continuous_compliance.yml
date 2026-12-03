@@ -1,0 +1,106 @@
+---
+# PQC Continuous Compliance EDA Rulebook
+# Monitors for cryptographic policy drift and triggers automated remediation
+# Integrates with Ansible Automation Platform job templates
+#
+# Required EDA collections:
+#   ansible.eda (included with AAP 2.4+)
+#
+# Required AAP job templates (configure in AAP before activating):
+#   - "PQC | Assessment"      (runs pqc_assessment.yml, dry_run mode)
+#   - "PQC | Remediation"     (runs pqc_remediation.yml, enforce mode)
+#   - "PQC | CBOM Generate"   (runs pqc_cbom_generate.yml)
+
+- name: PQC Continuous Compliance - Crypto Policy Drift Detection
+  hosts: all
+  sources:
+    - name: Crypto policy state file watcher
+      ansible.eda.watchdog:
+        path: /etc/crypto-policies/state/CURRENT.pol
+        recursive: false
+      filters:
+        - ansible.eda.json_filter:
+            include_keys:
+              - path
+              - type
+
+    - name: Scheduled compliance assessment (every 24h)
+      ansible.eda.cron:
+        frequency: "0 2 * * *"
+
+  rules:
+    - name: Crypto policy file changed - assess and remediate
+      condition: event.change.type in ["modified", "created"]
+      action:
+        run_job_template:
+          name: "PQC | Assessment"
+          organization: "{{ eda_aap_organization | default('Default') }}"
+          job_args:
+            extra_vars:
+              pqc_mode: dry_run
+              pqc_run_report: true
+
+    - name: Scheduled nightly assessment
+      condition: event.type == "cron"
+      action:
+        run_job_template:
+          name: "PQC | CBOM Generate"
+          organization: "{{ eda_aap_organization | default('Default') }}"
+
+- name: PQC Continuous Compliance - SSH Key Drift Detection
+  hosts: all
+  sources:
+    - name: SSH host key directory watcher
+      ansible.eda.watchdog:
+        path: /etc/ssh
+        recursive: false
+        patterns:
+          - "ssh_host_*_key.pub"
+
+    - name: Authorized keys watcher
+      ansible.eda.watchdog:
+        path: /home
+        recursive: true
+        patterns:
+          - "authorized_keys"
+
+  rules:
+    - name: SSH host key changed - trigger assessment
+      condition: event.change.type in ["modified", "created", "deleted"]
+      action:
+        run_job_template:
+          name: "PQC | Assessment"
+          organization: "{{ eda_aap_organization | default('Default') }}"
+          job_args:
+            extra_vars:
+              pqc_mode: dry_run
+              pqc_run_remediation: false
+
+    - name: Authorized keys changed - notify and assess
+      condition: event.change.type in ["modified", "created"]
+      action:
+        run_job_template:
+          name: "PQC | Assessment"
+          organization: "{{ eda_aap_organization | default('Default') }}"
+
+- name: PQC Continuous Compliance - Certificate Expiry Monitoring
+  hosts: all
+  sources:
+    - name: Weekly certificate expiry check
+      ansible.eda.cron:
+        frequency: "0 6 * * 1"
+
+  rules:
+    - name: Weekly certificate audit
+      condition: event.type == "cron"
+      action:
+        run_job_template:
+          name: "PQC | Assessment"
+          organization: "{{ eda_aap_organization | default('Default') }}"
+          job_args:
+            extra_vars:
+              pqc_run_inventory: true
+              pqc_run_assessment: true
+              pqc_run_remediation: false
+              pqc_run_report: true
+              pqc_cert_min_days_valid: 60

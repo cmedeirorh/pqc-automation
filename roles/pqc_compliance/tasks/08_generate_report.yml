@@ -83,3 +83,7 @@
       - "HTML: pqc_report_{{ ansible_hostname }}_{{ ansible_date_time.date }}.html"
       - "Risk Level: {{ pqc_overall_risk_level | default('unknown') | upper }}"
       - "Score: {{ pqc_overall_risk_score | default(0) }}"
+
+- name: Report | Generate CBOM (CycloneDX 1.6)
+  ansible.builtin.include_tasks: 09_generate_cbom.yml
+  when: pqc_cbom_enabled | default(false) | bool

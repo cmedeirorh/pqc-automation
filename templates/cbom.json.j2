@@ -1,0 +1,189 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.6",
+  "serialNumber": "urn:uuid:pqc-{{ ansible_hostname }}-{{ ansible_date_time.epoch }}",
+  "version": 1,
+  "metadata": {
+    "timestamp": "{{ ansible_date_time.iso8601 }}",
+    "tools": [
+      {
+        "type": "application",
+        "name": "pqc_compliance",
+        "version": "1.0.0",
+        "description": "Red Hat Ansible PQC Compliance Role",
+        "externalReferences": [
+          {
+            "type": "documentation",
+            "url": "https://www.redhat.com/en/technologies/linux-platforms/enterprise-linux-10/post-quantum-cryptography"
+          }
+        ]
+      }
+    ],
+    "component": {
+      "type": "device",
+      "bom-ref": "device-{{ ansible_hostname }}",
+      "name": "{{ ansible_fqdn }}",
+      "description": "{{ pqc_inventory.os.distribution }} {{ pqc_inventory.os.version }} on {{ pqc_inventory.os.architecture }}",
+      "properties": [
+        { "name": "os:kernel", "value": "{{ pqc_inventory.os.kernel }}" },
+        { "name": "os:fqdn",   "value": "{{ pqc_inventory.host }}" },
+        { "name": "crypto:policy", "value": "{{ pqc_inventory.crypto_policy.current }}" },
+        { "name": "crypto:fips_enabled", "value": "{{ pqc_inventory.crypto_policy.fips_enabled | string }}" },
+        { "name": "pqc:overall_risk_level", "value": "{{ pqc_overall_risk_level | default('unknown') }}" },
+        { "name": "pqc:overall_risk_score", "value": "{{ pqc_overall_risk_score | default(0) | string }}" }
+      ]
+    },
+    "manufacture": {
+      "name": "Red Hat, Inc."
+    },
+    "licenses": [
+      { "license": { "id": "Apache-2.0" } }
+    ]
+  },
+  "components": [
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto-openssl-{{ ansible_hostname }}",
+      "name": "OpenSSL",
+      "version": "{{ pqc_inventory.openssl.version | join(' ') | regex_search('OpenSSL [0-9.]+[a-z]*') | default('unknown') }}",
+      "cryptoProperties": {
+        "assetType": "library",
+        "relatedCryptoMaterialProperties": {
+          "type": "private-key"
+        }
+      },
+      "properties": [
+        { "name": "oqs_provider_available", "value": "{{ pqc_inventory.openssl.oqs_provider | string }}" }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto-nss-{{ ansible_hostname }}",
+      "name": "NSS (Network Security Services)",
+      "version": "{{ pqc_inventory.nss.version }}",
+      "cryptoProperties": {
+        "assetType": "library"
+      }
+    },
+    {% for key in pqc_inventory.ssh.host_keys %}
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "ssh-hostkey-{{ loop.index }}-{{ ansible_hostname }}",
+      "name": "SSH Host Key: {{ key.path | basename }}",
+      "cryptoProperties": {
+        "assetType": "related-crypto-material",
+        "relatedCryptoMaterialProperties": {
+          "type": "private-key",
+          "value": "{{ key.path }}"
+        },
+        "algorithmProperties": {
+          "primitive": "{% if 'ED25519' in key.details | upper %}signature{% elif 'ECDSA' in key.details | upper %}signature{% elif 'RSA' in key.details | upper %}signature{% else %}unknown{% endif %}",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "linux"
+        }
+      },
+      "properties": [
+        { "name": "ssh:key_details", "value": "{{ key.details | replace('\"', '\\"') }}" },
+        { "name": "pqc:quantum_vulnerable", "value": "{% if 'ED25519' in key.details | upper %}false{% else %}true{% endif %}" },
+        { "name": "pqc:cnsa2_status", "value": "{% if 'ED25519' in key.details | upper %}transitional-safe{% elif 'ECDSA' in key.details | upper %}transitional{% else %}vulnerable{% endif %}" }
+      ]
+    }{% if not loop.last %},{% endif %}
+    {% endfor %}
+    {% if pqc_inventory.ssh.host_keys | length > 0 %},{% endif %}
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "protocol-ssh-{{ ansible_hostname }}",
+      "name": "SSH Daemon",
+      "cryptoProperties": {
+        "assetType": "protocol",
+        "protocolProperties": {
+          "type": "ssh",
+          "version": "2.0"
+        }
+      },
+      "properties": [
+        {% for line in pqc_inventory.ssh.active_config %}
+        { "name": "sshd:{{ line.split(' ')[0] }}", "value": "{{ line.split(' ')[1:] | join(' ') | replace('\"', '\\"') }}" }{% if not loop.last %},{% endif %}
+        {% endfor %}
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "protocol-tls-system-{{ ansible_hostname }}",
+      "name": "System TLS Configuration",
+      "cryptoProperties": {
+        "assetType": "protocol",
+        "protocolProperties": {
+          "type": "tls",
+          "version": "1.2+"
+        }
+      },
+      "properties": [
+        { "name": "crypto:policy", "value": "{{ pqc_inventory.crypto_policy.current }}" },
+        { "name": "tls:min_version", "value": "1.2" },
+        { "name": "pqc:cnsa2_compliant", "value": "{{ (pqc_inventory.crypto_policy.current in ['FUTURE', 'CNSA']) | string }}" }
+      ]
+    }
+    {% for cert_path in pqc_inventory.certificates.files_found %}
+    ,{
+      "type": "cryptographic-asset",
+      "bom-ref": "cert-{{ loop.index }}-{{ ansible_hostname }}",
+      "name": "TLS Certificate: {{ cert_path | basename }}",
+      "cryptoProperties": {
+        "assetType": "certificate",
+        "certificateProperties": {
+          "subjectName": "{{ cert_path }}",
+          "certificateFormat": "X.509"
+        }
+      },
+      "properties": [
+        { "name": "cert:path", "value": "{{ cert_path }}" },
+        { "name": "pqc:quantum_vulnerable", "value": "{{ (cert_path in (pqc_vulnerable_certs | default([]))) | string }}" },
+        { "name": "pqc:expiring_soon", "value": "{{ (cert_path in (pqc_expiring_certs | default([]))) | string }}" }
+      ]
+    }
+    {% endfor %}
+  ],
+  "vulnerabilities": [
+    {% for finding in pqc_risk_findings | default([]) %}
+    {% if finding.risk in ['critical', 'high'] %}
+    {
+      "bom-ref": "vuln-{{ loop.index }}-{{ ansible_hostname }}",
+      "id": "CNSA-2.0-{{ finding.category | upper }}-{{ loop.index }}",
+      "source": {
+        "name": "NSA CNSA 2.0 / December 2026 Advisory",
+        "url": "https://www.nsa.gov/Press-Room/Press-Releases-Statements/Press-Release-View/Article/4662430/"
+      },
+      "ratings": [
+        {
+          "source": { "name": "PQC Risk Scorer" },
+          "severity": "{{ finding.risk }}",
+          "method": "other",
+          "score": {{ 10 if finding.risk == 'critical' else 7 }}
+        }
+      ],
+      "description": "{{ finding.finding | replace('\"', '\\"') }}",
+      "detail": "{{ finding.cnsa_note | replace('\"', '\\"') }}",
+      "recommendation": "{{ finding.remediation | replace('\"', '\\"') }}",
+      "properties": [
+        { "name": "pqc:category", "value": "{{ finding.category }}" },
+        { "name": "pqc:current_value", "value": "{{ finding.current_value | default('') | replace('\"', '\\"') | truncate(200) }}" },
+        { "name": "pqc:target_value", "value": "{{ finding.target_value | default('') | replace('\"', '\\"') }}" }
+      ]
+    }{% if not loop.last %},{% endif %}
+    {% endif %}
+    {% endfor %}
+  ],
+  "externalReferences": [
+    {
+      "type": "documentation",
+      "url": "https://media.defense.gov/2026/Dec/01/2004039413/-1/-1/0/CSA_Immediate_Actions_Push_Toward_PQC.PDF",
+      "comment": "NSA CSA: Immediate Actions to Push Toward Post-Quantum Cryptography (December 2026)"
+    },
+    {
+      "type": "documentation",
+      "url": "https://www.redhat.com/en/technologies/linux-platforms/enterprise-linux-10/post-quantum-cryptography",
+      "comment": "Red Hat RHEL 10 Post-Quantum Cryptography"
+    }
+  ]
+}

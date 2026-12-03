@@ -1,0 +1,44 @@
+---
+# AAP Job Template Setup Guide for PQC EDA Rulebooks
+#
+# Before activating EDA rulebooks, create the following job templates in AAP:
+#
+# 1. "PQC | Assessment"
+#    Project:      pqc-automation
+#    Playbook:     playbooks/pqc_assessment.yml
+#    Inventory:    <your fleet inventory>
+#    Credentials:  <SSH machine credentials>
+#    Extra vars:
+#      pqc_mode: dry_run
+#      pqc_run_report: true
+#
+# 2. "PQC | Remediation"
+#    Project:      pqc-automation
+#    Playbook:     playbooks/pqc_remediation.yml
+#    Inventory:    <your fleet inventory>
+#    Credentials:  <SSH machine credentials>
+#    Extra vars:
+#      pqc_mode: enforce
+#      pqc_target_crypto_policy: FUTURE
+#      pqc_ssh_regenerate_weak_host_keys: true
+#    Survey:       Optionally add survey prompts for target_hosts, policy level
+#
+# 3. "PQC | CBOM Generate"
+#    Project:      pqc-automation
+#    Playbook:     playbooks/pqc_cbom_generate.yml
+#    Inventory:    <your fleet inventory>
+#    Credentials:  <SSH machine credentials>
+#
+# EDA Activation settings:
+#   Decision environment: Minimal EE with ansible.eda collection
+#   AAP controller URL:   https://<your-aap-controller>
+#   Rulebook:             extensions/eda/rulebooks/pqc_continuous_compliance.yml
+#   Variables:
+#     eda_aap_organization: Default
+#     eda_webhook_port: 5001
+#
+# Recommended AAP Workflow:
+#   Node 1: PQC | Assessment    (always)
+#   Node 2: PQC | CBOM Generate (on success)
+#   Node 3: PQC | Remediation   (approval gate - require manual approval)
+#   Node 4: PQC | Assessment    (post-remediation verification)

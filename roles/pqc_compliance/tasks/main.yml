@@ -9,7 +9,7 @@
       - not (pqc_run_assessment | bool and not pqc_run_inventory | bool)
     fail_msg: >
       pqc_run_assessment requires pqc_run_inventory to also be true.
-      Assessment depends on inventory data collected in Phase 1.
+      Assessment depends on CBOM discovery data collected in Phase 1.
     success_msg: "Phase dependency check passed"
 
 - name: Ensure report directory exists
@@ -21,7 +21,7 @@
     mode: "0750"
   when: pqc_run_report | bool
 
-- name: Phase 1 - Inventory cryptographic dependencies
+- name: Phase 1 - CBOM Discovery: Catalog cryptographic dependencies
   ansible.builtin.include_tasks: 01_inventory_crypto.yml
   when: pqc_run_inventory | bool
 

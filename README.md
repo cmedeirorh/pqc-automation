@@ -16,9 +16,9 @@ Inventory  →  Assess Risk  →  Triage & Implement
 
 It then generates a full compliance report (JSON + HTML) covering every cryptographic dependency found on the system.
 
-### Phase 1 — Inventory
+### Phase 1 — CBOM Discovery
 
-Catalogs all quantum-vulnerable cryptography on each target host:
+Catalogs all quantum-vulnerable cryptography on each target host, producing the raw data for the **Cryptographic Bill of Materials (CBOM)**. This is the Ansible discovery engine described in the NSA advisory:
 
 - System crypto policy (`update-crypto-policies --show`) and FIPS mode status
 - OpenSSL and NSS library versions; OQS provider availability (RHEL 10+)
@@ -30,7 +30,7 @@ Catalogs all quantum-vulnerable cryptography on each target host:
 - Hardware security modules (HSM), TPM devices, and PKCS#11 tokens
 - GPG/RPM signing keys and crypto-related packages installed
 
-Results are saved to `{{ pqc_report_dir }}/pqc_inventory_<hostname>.json`.
+Raw CBOM discovery data is saved to `{{ pqc_report_dir }}/cbom_discovery_<hostname>.json`. The formatted CycloneDX 1.6 CBOM is then generated from this data as `cbom_<hostname>_<date>.json`.
 
 ### Phase 2 — Assess Risk
 
@@ -85,11 +85,21 @@ No external Ansible collections are required. All tasks use `ansible.builtin.*` 
 ```
 pqc-automation/
 ├── ansible.cfg                     # Sets roles_path=roles and default inventory; required for playbooks to find the role
+├── extensions/
+│   └── eda/
+│       └── rulebooks/
+│           ├── pqc_continuous_compliance.yml  # EDA: watches crypto policy, SSH keys, certs for drift
+│           ├── pqc_webhook_remediation.yml    # EDA: webhook-triggered per-host assessment/remediation
+│           └── pqc_aap_setup_guide.yml        # Reference: AAP job template configuration guide
 ├── inventory/
 │   └── example_inventory.yml       # Sample inventory with RHEL 8/9 and RHEL 10 groups
 ├── playbooks/
 │   ├── pqc_assessment.yml          # Read-only assessment (dry_run, no changes)
-│   └── pqc_remediation.yml         # Full enforcement with pre-flight checks
+│   ├── pqc_remediation.yml         # Full enforcement with pre-flight checks
+│   ├── pqc_cbom_generate.yml       # Dedicated CBOM generation with controller fetch
+│   └── pqc_fleet_assessment.yml    # Fleet-wide parallel assessment + aggregated risk summary
+├── templates/
+│   └── cbom.json.j2                # CycloneDX 1.6 CBOM template (repo-level, used by CBOM playbook)
 └── roles/
     └── pqc_compliance/
         ├── defaults/main.yml       # All tunable variables (see Variable Reference below)
@@ -253,8 +263,8 @@ All variables are defined in `roles/pqc_compliance/defaults/main.yml` and can be
 | Variable | Default | Description |
 |---|---|---|
 | `pqc_mode` | `dry_run` | `dry_run` = inventory and report only; `enforce` = apply all changes |
-| `pqc_run_inventory` | `true` | Run Phase 1 (crypto inventory) |
-| `pqc_run_assessment` | `true` | Run Phase 2 (risk assessment). **Requires `pqc_run_inventory: true`** — assessment tasks depend on data collected in Phase 1 and will fail if inventory did not run. |
+| `pqc_run_inventory` | `true` | Run Phase 1 (CBOM Discovery — catalog all cryptographic dependencies) |
+| `pqc_run_assessment` | `true` | Run Phase 2 (risk assessment). **Requires `pqc_run_inventory: true`** — assessment tasks depend on CBOM discovery data collected in Phase 1 and will fail if discovery did not run. |
 | `pqc_run_remediation` | `true` | Run Phase 3 (remediation tasks) |
 | `pqc_run_report` | `true` | Run Phase 4 (generate reports) |
 
@@ -376,7 +386,8 @@ After each run, two files are created in `{{ pqc_report_dir }}` on each target h
 
 ```
 /var/log/pqc_compliance/
-├── pqc_inventory_<hostname>.json           # Raw inventory (Phase 1 output)
+├── cbom_discovery_<hostname>.json          # Raw CBOM discovery data (Phase 1 output)
+├── cbom_<hostname>_<date>.json             # CycloneDX 1.6 formatted CBOM
 ├── pqc_report_<hostname>_<date>.json       # Full assessment + findings
 └── pqc_report_<hostname>_<date>.html       # Formatted HTML report
 ```
@@ -392,6 +403,144 @@ The HTML report includes:
 - **CNSA 2.0 Compliance Checklist** — pass/fail/review for each CNSA 2.0 control
 - **Priority Remediation Actions** — numbered table of actions sorted by severity
 - **HSM/TPM** — detected hardware security modules and TPM devices
+
+---
+
+## Cryptographic Bill of Materials (CBOM)
+
+The role can generate a **CycloneDX 1.6 CBOM** — the emerging industry standard for crypto asset inventory, referenced by the NSA and NIST for supply-chain cryptographic visibility. AAP uses CBOMs as the discovery artefact that feeds fleet-wide risk dashboards and PKI migration planning.
+
+### What a CBOM contains
+
+Each CBOM file captures every cryptographic asset found on the host as a structured component:
+
+| Asset type | What is captured |
+|---|---|
+| `library` | OpenSSL and NSS versions; OQS provider availability |
+| `related-crypto-material` | SSH host keys — type, bit size, PQC/CNSA 2.0 annotation |
+| `protocol` | SSH daemon active config; system TLS configuration |
+| `certificate` | Every X.509 certificate found — quantum-vulnerable and expiry flags |
+| `vulnerabilities` | Critical and high risk findings mapped to `CNSA-2.0-*` IDs |
+
+Output format: `cbom_<hostname>_<date>.json` in `{{ pqc_report_dir }}`.
+
+### Generate CBOMs standalone
+
+```bash
+# Generate CBOMs for all hosts, fetch copies back to ./cbom-output/ on the controller
+ansible-playbook playbooks/pqc_cbom_generate.yml
+```
+
+### Enable CBOM output from assessment runs
+
+```bash
+ansible-playbook playbooks/pqc_assessment.yml -e pqc_cbom_enabled=true
+```
+
+### CBOM variables
+
+| Variable | Default | Description |
+|---|---|---|
+| `pqc_cbom_enabled` | `true` | Generate a CycloneDX 1.6 CBOM alongside the HTML/JSON reports. Enabled by default — discovery IS CBOM generation. |
+| `pqc_cbom_fetch_to_controller` | `false` | Fetch CBOM files back to the Ansible controller after generation |
+| `pqc_cbom_local_dir` | `./cbom-output` | Controller-side directory for fetched CBOMs |
+
+---
+
+## AAP Fleet Orchestration
+
+The `pqc_fleet_assessment.yml` playbook is designed to run as an **AAP job template** against large host fleets using `strategy: free` for maximum parallelism. It runs assessment and CBOM generation on every host simultaneously, then aggregates results on the controller into a single fleet risk summary.
+
+```bash
+# Run fleet-wide parallel assessment and CBOM generation
+ansible-playbook playbooks/pqc_fleet_assessment.yml
+```
+
+**Fleet risk summary output (example):**
+```
+=== PQC Fleet Risk Summary ===
+Total hosts assessed: 47
+Total vulnerabilities: 183
+Critical risk hosts (3): rhel8-legacy-01, rhel8-legacy-02, rhel9-db-prod
+High risk hosts (12): ...
+==============================
+```
+
+### Recommended AAP workflow
+
+Configure this four-node workflow in AAP for gated fleet remediation:
+
+```
+[Node 1] PQC | Fleet Assessment     → always
+[Node 2] PQC | CBOM Generate        → on success
+[Node 3] PQC | Remediation          → manual approval gate ⚠
+[Node 4] PQC | Assessment           → post-remediation verification
+```
+
+The approval gate on Node 3 ensures a human reviews the CBOM and risk findings before any changes are applied to production systems.
+
+### AAP job template settings
+
+See `extensions/eda/rulebooks/pqc_aap_setup_guide.yml` for the full configuration reference. The three required job templates are:
+
+| Template name | Playbook | Mode |
+|---|---|---|
+| `PQC \| Assessment` | `playbooks/pqc_assessment.yml` | `dry_run` |
+| `PQC \| Remediation` | `playbooks/pqc_remediation.yml` | `enforce` |
+| `PQC \| CBOM Generate` | `playbooks/pqc_cbom_generate.yml` | `dry_run` |
+
+---
+
+## Event-Driven Ansible (EDA) — Continuous Compliance
+
+Two EDA rulebooks provide **continuous compliance monitoring** without manual intervention. Once activated in AAP, they watch for cryptographic drift and trigger assessment or remediation automatically.
+
+### `pqc_continuous_compliance.yml`
+
+Three monitoring plays run permanently:
+
+| Play | Source | Trigger | Action |
+|---|---|---|---|
+| Crypto policy drift | `watchdog` on `/etc/crypto-policies/state/CURRENT.pol` | File modified/created | Run `PQC \| Assessment` |
+| Scheduled assessment | `cron` — daily at 02:00 | Timer | Run `PQC \| CBOM Generate` |
+| SSH key drift | `watchdog` on `/etc/ssh/ssh_host_*_key.pub` and `~/.ssh/authorized_keys` | File modified/created/deleted | Run `PQC \| Assessment` |
+| Certificate expiry | `cron` — weekly Monday 06:00 | Timer | Run `PQC \| Assessment` with `pqc_cert_min_days_valid: 60` |
+
+### `pqc_webhook_remediation.yml`
+
+Listens on port `5001` for webhook payloads from SIEM tools, ticketing systems, or vulnerability scanners:
+
+```bash
+# Trigger an assessment on a specific host
+curl -X POST http://eda-host:5001/endpoint \
+  -H 'Content-Type: application/json' \
+  -d '{"host": "rhel9-prod-01.example.com", "action": "assess"}'
+
+# Trigger remediation on a specific host
+curl -X POST http://eda-host:5001/endpoint \
+  -H 'Content-Type: application/json' \
+  -d '{"host": "rhel9-prod-01.example.com", "action": "remediate", "policy": "FUTURE"}'
+
+# Trigger CBOM generation on a specific host
+curl -X POST http://eda-host:5001/endpoint \
+  -H 'Content-Type: application/json' \
+  -d '{"host": "rhel9-prod-01.example.com", "action": "cbom"}'
+```
+
+### Activating EDA rulebooks in AAP
+
+1. Import this project into AAP as a **Project** (SCM type: Git)
+2. Create the three job templates listed above
+3. Navigate to **Event-Driven Ansible → Rulebook Activations → Create**
+4. Select the rulebook file and set:
+
+```yaml
+# EDA activation variables
+eda_aap_organization: Default
+eda_webhook_port: 5001
+```
+
+5. Use a **Decision Environment** that includes the `ansible.eda` collection (included in AAP 2.4+)
 
 ---
 

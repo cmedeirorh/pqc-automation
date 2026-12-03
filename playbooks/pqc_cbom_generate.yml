@@ -1,0 +1,40 @@
+---
+- name: PQC Cryptographic Bill of Materials (CBOM) Generation
+  hosts: "{{ target_hosts | default('all') }}"
+  become: true
+  gather_facts: true
+
+  vars:
+    pqc_mode: dry_run
+    pqc_run_inventory: true
+    pqc_run_assessment: true
+    pqc_run_remediation: false
+    pqc_run_report: true
+    pqc_cbom_fetch_to_controller: true
+    pqc_cbom_local_dir: "./cbom-output"
+
+  pre_tasks:
+    - name: Ensure local CBOM output directory exists
+      ansible.builtin.file:
+        path: "{{ pqc_cbom_local_dir }}"
+        state: directory
+        mode: "0755"
+      delegate_to: localhost
+      run_once: true
+      become: false
+
+  roles:
+    - pqc_compliance
+
+  post_tasks:
+    - name: Run CBOM generation
+      ansible.builtin.include_role:
+        name: pqc_compliance
+        tasks_from: 09_generate_cbom.yml
+
+    - name: Fleet CBOM summary
+      ansible.builtin.debug:
+        msg:
+          - "CBOM generation complete for {{ ansible_fqdn }}"
+          - "CycloneDX 1.6 CBOM: {{ pqc_report_dir }}/cbom_{{ ansible_hostname }}_{{ ansible_date_time.date }}.json"
+          - "Local copy: {{ pqc_cbom_local_dir }}/{{ ansible_hostname }}/"

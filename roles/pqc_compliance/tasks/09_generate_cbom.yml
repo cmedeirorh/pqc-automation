@@ -1,0 +1,50 @@
+---
+# ============================================================
+# Phase 4b: Generate Cryptographic Bill of Materials (CBOM)
+# CycloneDX 1.6 format - standard for crypto asset inventory
+# Used by NSA, NIST, and industry for supply chain crypto visibility
+# ============================================================
+
+- name: CBOM | Generate CycloneDX 1.6 CBOM
+  ansible.builtin.template:
+    src: cbom.json.j2
+    dest: "{{ pqc_report_dir }}/cbom_{{ ansible_hostname }}_{{ ansible_date_time.date }}.json"
+    owner: root
+    group: root
+    mode: "0640"
+
+- name: CBOM | Validate CBOM JSON is well-formed
+  ansible.builtin.shell:
+    cmd: |
+      python3 -c "
+      import json, sys
+      try:
+          with open('{{ pqc_report_dir }}/cbom_{{ ansible_hostname }}_{{ ansible_date_time.date }}.json') as f:
+              data = json.load(f)
+          print('VALID: bomFormat=' + data.get('bomFormat','?') + ' specVersion=' + data.get('specVersion','?'))
+          print('Components: ' + str(len(data.get('components',[]))))
+          print('Vulnerabilities: ' + str(len(data.get('vulnerabilities',[]))))
+      except Exception as e:
+          print('INVALID: ' + str(e))
+          sys.exit(1)
+      "
+  register: pqc_cbom_validation
+  changed_when: false
+  failed_when: "'INVALID' in pqc_cbom_validation.stdout"
+
+- name: CBOM | Display CBOM summary
+  ansible.builtin.debug:
+    msg:
+      - "===== CBOM (Cryptographic Bill of Materials) ====="
+      - "Host: {{ ansible_fqdn }}"
+      - "Format: CycloneDX 1.6"
+      - "File: {{ pqc_report_dir }}/cbom_{{ ansible_hostname }}_{{ ansible_date_time.date }}.json"
+      - "{{ pqc_cbom_validation.stdout_lines | join(' | ') }}"
+      - "=================================================="
+
+- name: CBOM | Fetch CBOM to controller (optional)
+  ansible.builtin.fetch:
+    src: "{{ pqc_report_dir }}/cbom_{{ ansible_hostname }}_{{ ansible_date_time.date }}.json"
+    dest: "{{ pqc_cbom_local_dir | default('./cbom-output') }}/{{ ansible_hostname }}/"
+    flat: true
+  when: pqc_cbom_fetch_to_controller | default(false) | bool

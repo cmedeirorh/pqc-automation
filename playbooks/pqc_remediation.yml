@@ -6,10 +6,11 @@
 
   vars:
     pqc_mode: enforce
-    pqc_run_inventory: true
+    pqc_run_inventory: true       # Phase 1: CBOM Discovery
     pqc_run_assessment: true
     pqc_run_remediation: true
     pqc_run_report: true
+    pqc_cbom_enabled: true        # Generate updated CBOM post-remediation
     pqc_ssh_regenerate_weak_host_keys: true
     pqc_target_crypto_policy: FUTURE
 

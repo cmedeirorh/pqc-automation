@@ -1,11 +1,12 @@
 ---
 # ============================================================
-# Phase 1: Inventory Cryptographic Dependencies
+# Phase 1: CBOM Discovery — Catalog Cryptographic Dependencies
+# Generates the raw data for the Cryptographic Bill of Materials (CBOM)
 # NSA Advisory: "Catalog all quantum-vulnerable public-key
 # algorithms, digital signatures, and firmware validation mechanisms"
 # ============================================================
 
-- name: Inventory | Get OS and version facts
+- name: CBOM Discovery | Get OS and version facts
   ansible.builtin.set_fact:
     pqc_os_info:
       distribution: "{{ ansible_distribution }}"
@@ -15,63 +16,63 @@
       architecture: "{{ ansible_architecture }}"
       fqdn: "{{ ansible_fqdn }}"
 
-- name: Inventory | Check current crypto policy
+- name: CBOM Discovery | Check current crypto policy
   ansible.builtin.command:
     cmd: update-crypto-policies --show
   register: pqc_current_policy_raw
   changed_when: false
   failed_when: false
 
-- name: Inventory | Set current crypto policy fact
+- name: CBOM Discovery | Set current crypto policy fact
   ansible.builtin.set_fact:
     pqc_current_crypto_policy: "{{ pqc_current_policy_raw.stdout | trim }}"
 
-- name: Inventory | Check FIPS mode status
+- name: CBOM Discovery | Check FIPS mode status
   ansible.builtin.command:
     cmd: fips-mode-setup --check
   register: pqc_fips_check_raw
   changed_when: false
   failed_when: false
 
-- name: Inventory | Set FIPS mode fact
+- name: CBOM Discovery | Set FIPS mode fact
   ansible.builtin.set_fact:
     pqc_fips_enabled: "{{ 'enabled' in pqc_fips_check_raw.stdout | lower }}"
 
-- name: Inventory | Get OpenSSL version and capabilities
+- name: CBOM Discovery | Get OpenSSL version and capabilities
   ansible.builtin.command:
     cmd: openssl version -a
   register: pqc_openssl_version_raw
   changed_when: false
   failed_when: false
 
-- name: Inventory | Get OpenSSL supported ciphers
+- name: CBOM Discovery | Get OpenSSL supported ciphers
   ansible.builtin.shell:
     cmd: openssl ciphers -v 'ALL:COMPLEMENTOFALL' 2>/dev/null | awk '{print $1}' | sort -u
   register: pqc_openssl_ciphers_raw
   changed_when: false
   failed_when: false
 
-- name: Inventory | Check if OQS provider is available (RHEL 10+)
+- name: CBOM Discovery | Check if OQS provider is available (RHEL 10+)
   ansible.builtin.command:
     cmd: openssl list -providers
   register: pqc_oqs_provider_raw
   changed_when: false
   failed_when: false
 
-- name: Inventory | Get NSS version
+- name: CBOM Discovery | Get NSS version
   ansible.builtin.shell:
     cmd: rpm -q --queryformat '%{VERSION}' nss 2>/dev/null || echo "not_installed"
   register: pqc_nss_version_raw
   changed_when: false
 
-- name: Inventory | Scan SSH host keys
+- name: CBOM Discovery | Scan SSH host keys
   ansible.builtin.find:
     paths: /etc/ssh
     patterns: "ssh_host_*_key.pub"
     file_type: file
   register: pqc_ssh_host_key_files
 
-- name: Inventory | Get SSH host key details
+- name: CBOM Discovery | Get SSH host key details
   ansible.builtin.shell:
     cmd: "ssh-keygen -l -f {{ item.path }} 2>/dev/null"
   loop: "{{ pqc_ssh_host_key_files.files }}"
@@ -79,20 +80,20 @@
   changed_when: false
   failed_when: false
 
-- name: Inventory | Parse SSH host key details
+- name: CBOM Discovery | Parse SSH host key details
   ansible.builtin.set_fact:
     pqc_ssh_host_keys: "{{ pqc_ssh_host_keys | default([]) + [{'path': item.item.path, 'details': item.stdout}] }}"
   loop: "{{ pqc_ssh_host_key_details_raw.results }}"
   when: item.rc == 0
 
-- name: Inventory | Get current SSH daemon configuration
+- name: CBOM Discovery | Get current SSH daemon configuration
   ansible.builtin.shell:
     cmd: sshd -T 2>/dev/null | grep -E '^(kexalgorithms|ciphers|macs|hostkeyalgorithms|pubkeyacceptedalgorithms)' || true
   register: pqc_sshd_active_config_raw
   changed_when: false
   failed_when: false
 
-- name: Inventory | Collect SSH authorized_keys from all users
+- name: CBOM Discovery | Collect SSH authorized_keys from all users
   ansible.builtin.shell:
     cmd: |
       find /home /root -name authorized_keys -readable 2>/dev/null | while read f; do
@@ -107,7 +108,7 @@
   changed_when: false
   failed_when: false
 
-- name: Inventory | Scan for TLS certificates
+- name: CBOM Discovery | Scan for TLS certificates
   ansible.builtin.find:
     paths: "{{ pqc_cert_scan_paths }}"
     patterns:
@@ -120,7 +121,7 @@
   register: pqc_cert_files_found
   failed_when: false
 
-- name: Inventory | Analyze TLS certificates
+- name: CBOM Discovery | Analyze TLS certificates
   ansible.builtin.shell:
     cmd: |
       openssl x509 -in "{{ item.path }}" -noout \
@@ -132,7 +133,7 @@
   changed_when: false
   failed_when: false
 
-- name: Inventory | Scan running services with open TLS ports
+- name: CBOM Discovery | Scan running services with open TLS ports
   ansible.builtin.shell:
     cmd: |
       ss -tlnp 2>/dev/null | awk 'NR>1 {print $4}' | sort -u
@@ -140,7 +141,7 @@
   changed_when: false
   failed_when: false
 
-- name: Inventory | Check services using TLS
+- name: CBOM Discovery | Check services using TLS
   ansible.builtin.shell:
     cmd: |
       systemctl list-units --type=service --state=running --no-pager --no-legend 2>/dev/null | \
@@ -150,7 +151,7 @@
   changed_when: false
   failed_when: false
 
-- name: Inventory | Scan config files for quantum-vulnerable patterns
+- name: CBOM Discovery | Scan config files for quantum-vulnerable patterns
   ansible.builtin.shell:
     cmd: |
       pattern="{{ item.pattern }}"
@@ -170,7 +171,7 @@
   changed_when: false
   failed_when: false
 
-- name: Inventory | Check Java security configuration
+- name: CBOM Discovery | Check Java security configuration
   ansible.builtin.shell:
     cmd: |
       find /usr/lib/jvm /etc/java /usr/java 2>/dev/null \
@@ -179,7 +180,7 @@
   changed_when: false
   failed_when: false
 
-- name: Inventory | Check GPG keys
+- name: CBOM Discovery | Check GPG keys
   ansible.builtin.shell:
     cmd: |
       gpg --list-keys --with-colons 2>/dev/null | grep -E '^(pub|uid)' | head -30 || true
@@ -188,7 +189,7 @@
   changed_when: false
   failed_when: false
 
-- name: Inventory | Check crypto-related packages installed
+- name: CBOM Discovery | Check crypto-related packages installed
   ansible.builtin.shell:
     cmd: |
       rpm -qa --queryformat '%{NAME}-%{VERSION}\n' 2>/dev/null | \
@@ -198,7 +199,7 @@
   changed_when: false
   failed_when: false
 
-- name: Inventory | Detect hardware security modules (HSM/TPM)
+- name: CBOM Discovery | Detect hardware security modules (HSM/TPM)
   ansible.builtin.shell:
     cmd: |
       echo "TPM:"
@@ -211,7 +212,7 @@
   changed_when: false
   failed_when: false
 
-- name: Inventory | Consolidate inventory results
+- name: CBOM Discovery | Consolidate inventory results
   ansible.builtin.set_fact:
     pqc_inventory:
       timestamp: "{{ ansible_date_time.iso8601 }}"
@@ -242,10 +243,10 @@
       hardware:
         hsm_tpm: "{{ pqc_hsm_tpm_raw.stdout_lines | default([]) }}"
 
-- name: Inventory | Save inventory to file
+- name: CBOM Discovery | Save CBOM discovery data to file
   ansible.builtin.copy:
     content: "{{ pqc_inventory | to_nice_json }}"
-    dest: "{{ pqc_report_dir }}/pqc_inventory_{{ ansible_hostname }}.json"
+    dest: "{{ pqc_report_dir }}/cbom_discovery_{{ ansible_hostname }}.json"
     owner: root
     group: root
     mode: "0640"

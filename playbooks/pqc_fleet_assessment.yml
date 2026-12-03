@@ -1,0 +1,85 @@
+---
+# Fleet-Wide PQC Assessment
+# Designed for use as an AAP job template for fleet-wide parallel discovery
+# Generates per-host CBOMs and an aggregated fleet risk summary
+
+- name: PQC Fleet Assessment — Inventory and CBOM Generation
+  hosts: "{{ target_hosts | default('all') }}"
+  become: true
+  gather_facts: true
+  strategy: free
+
+  vars:
+    pqc_mode: dry_run
+    pqc_run_inventory: true
+    pqc_run_assessment: true
+    pqc_run_remediation: false
+    pqc_run_report: true
+    pqc_cbom_fetch_to_controller: true
+    pqc_cbom_local_dir: "{{ lookup('env', 'AWX_ISOLATED_DATA_DIR') | default('./cbom-output') }}"
+
+  roles:
+    - pqc_compliance
+
+  post_tasks:
+    - name: Generate CBOM for this host
+      ansible.builtin.include_role:
+        name: pqc_compliance
+        tasks_from: 09_generate_cbom.yml
+
+- name: Aggregate Fleet Risk Summary
+  hosts: localhost
+  gather_facts: false
+
+  tasks:
+    - name: Collect all CBOM files generated
+      ansible.builtin.find:
+        paths: "{{ pqc_cbom_local_dir | default('./cbom-output') }}"
+        patterns: "cbom_*.json"
+        recurse: true
+      register: fleet_cbom_files
+
+    - name: Parse fleet CBOMs for risk summary
+      ansible.builtin.shell:
+        cmd: |
+          python3 -c "
+          import json, glob, os
+
+          cbom_dir = '{{ pqc_cbom_local_dir | default('./cbom-output') }}'
+          files = glob.glob(os.path.join(cbom_dir, '**', 'cbom_*.json'), recursive=True)
+
+          total_hosts = len(files)
+          total_vulns = 0
+          critical_hosts = []
+          high_hosts = []
+
+          for f in files:
+              try:
+                  with open(f) as fh:
+                      data = json.load(fh)
+                  host = data.get('metadata', {}).get('component', {}).get('name', 'unknown')
+                  vulns = data.get('vulnerabilities', [])
+                  total_vulns += len(vulns)
+                  props = {p['name']: p['value'] for p in data.get('metadata', {}).get('component', {}).get('properties', [])}
+                  risk = props.get('pqc:overall_risk_level', 'unknown')
+                  if risk == 'critical':
+                      critical_hosts.append(host)
+                  elif risk == 'high':
+                      high_hosts.append(host)
+              except Exception as e:
+                  print(f'Warning: could not parse {f}: {e}')
+
+          print(f'=== PQC Fleet Risk Summary ===')
+          print(f'Total hosts assessed: {total_hosts}')
+          print(f'Total vulnerabilities: {total_vulns}')
+          print(f'Critical risk hosts ({len(critical_hosts)}): {', '.join(critical_hosts) or 'none'}')
+          print(f'High risk hosts ({len(high_hosts)}): {', '.join(high_hosts) or 'none'}')
+          print(f'==============================')
+          "
+      register: fleet_summary
+      changed_when: false
+      failed_when: false
+
+    - name: Display fleet risk summary
+      ansible.builtin.debug:
+        msg: "{{ fleet_summary.stdout_lines }}"

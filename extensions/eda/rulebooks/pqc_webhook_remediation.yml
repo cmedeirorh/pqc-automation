@@ -1,0 +1,50 @@
+---
+# PQC Webhook-Triggered Remediation EDA Rulebook
+# Accepts webhook events from external systems (ticketing, SIEM, scanners)
+# to trigger targeted PQC remediation on specific hosts
+#
+# Webhook payload examples:
+#   { "host": "server01.example.com", "action": "assess" }
+#   { "host": "server01.example.com", "action": "remediate", "policy": "FUTURE" }
+#   { "host": "server01.example.com", "action": "cbom" }
+
+- name: PQC Webhook-Triggered Remediation
+  hosts: all
+  sources:
+    - name: Webhook listener for PQC events
+      ansible.eda.webhook:
+        host: 0.0.0.0
+        port: "{{ eda_webhook_port | default(5001) }}"
+
+  rules:
+    - name: Webhook assess request
+      condition: event.payload.action == "assess"
+      action:
+        run_job_template:
+          name: "PQC | Assessment"
+          organization: "{{ eda_aap_organization | default('Default') }}"
+          job_args:
+            limit: "{{ event.payload.host }}"
+            extra_vars:
+              pqc_mode: dry_run
+
+    - name: Webhook remediation request
+      condition: event.payload.action == "remediate"
+      action:
+        run_job_template:
+          name: "PQC | Remediation"
+          organization: "{{ eda_aap_organization | default('Default') }}"
+          job_args:
+            limit: "{{ event.payload.host }}"
+            extra_vars:
+              pqc_mode: enforce
+              pqc_target_crypto_policy: "{{ event.payload.policy | default('FUTURE') }}"
+
+    - name: Webhook CBOM generation request
+      condition: event.payload.action == "cbom"
+      action:
+        run_job_template:
+          name: "PQC | CBOM Generate"
+          organization: "{{ eda_aap_organization | default('Default') }}"
+          job_args:
+            limit: "{{ event.payload.host }}"
