@@ -84,6 +84,7 @@ No external Ansible collections are required. All tasks use `ansible.builtin.*` 
 
 ```
 pqc-automation/
+├── ansible.cfg                     # Sets roles_path=roles and default inventory; required for playbooks to find the role
 ├── inventory/
 │   └── example_inventory.yml       # Sample inventory with RHEL 8/9 and RHEL 10 groups
 ├── playbooks/
@@ -138,11 +139,10 @@ all:
 ### 2. Run the assessment (read-only, no changes)
 
 ```bash
-ansible-playbook playbooks/pqc_assessment.yml \
-  -i inventory/example_inventory.yml
+ansible-playbook playbooks/pqc_assessment.yml
 ```
 
-This runs all four phases but **makes zero changes** to the target hosts (`pqc_mode: dry_run`). Reports are written to `/var/log/pqc_compliance/` on each target host.
+`ansible.cfg` sets the default inventory to `inventory/example_inventory.yml` and `roles_path` to `roles/`, so no `-i` flag is needed when running from the repo root. This runs all four phases but **makes zero changes** to the target hosts (`pqc_mode: dry_run`). Reports are written to `/var/log/pqc_compliance/` on each target host.
 
 ### 3. Review the report
 
@@ -254,7 +254,7 @@ All variables are defined in `roles/pqc_compliance/defaults/main.yml` and can be
 |---|---|---|
 | `pqc_mode` | `dry_run` | `dry_run` = inventory and report only; `enforce` = apply all changes |
 | `pqc_run_inventory` | `true` | Run Phase 1 (crypto inventory) |
-| `pqc_run_assessment` | `true` | Run Phase 2 (risk assessment) |
+| `pqc_run_assessment` | `true` | Run Phase 2 (risk assessment). **Requires `pqc_run_inventory: true`** — assessment tasks depend on data collected in Phase 1 and will fail if inventory did not run. |
 | `pqc_run_remediation` | `true` | Run Phase 3 (remediation tasks) |
 | `pqc_run_report` | `true` | Run Phase 4 (generate reports) |
 
