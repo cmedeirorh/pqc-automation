@@ -1,0 +1,226 @@
+---
+# ============================================================
+# Phase 2: Assess Risk (Windows)
+# ============================================================
+
+- name: Assess | Initialize risk findings
+  ansible.builtin.set_fact:
+    pqc_risk_findings: []
+    pqc_overall_risk_score: 0
+
+- name: Assess | Check TLS 1.0 is disabled
+  ansible.builtin.set_fact:
+    pqc_risk_findings: "{{ pqc_risk_findings + [finding] }}"
+  vars:
+    finding:
+      category: schannel_protocols
+      finding: "TLS 1.0 is not explicitly disabled in Schannel registry"
+      risk: critical
+      current_value: "TLS 1.0 registry entry missing or Enabled=1"
+      target_value: "TLS 1.0 Server and Client Enabled=0"
+      cnsa_note: "CNSA 2.0 prohibits TLS 1.0; must be explicitly disabled in Schannel"
+      remediation: "Set HKLM:\\SCHANNEL\\Protocols\\TLS 1.0\\Server\\Enabled = 0 (role does this in enforce mode)"
+  when: >
+    pqc_inventory.schannel.protocols | join('\n') |
+    regex_search('TLS 1.0.Server.Enabled=1') is not none or
+    not (pqc_inventory.schannel.protocols | join('\n') | regex_search('TLS 1.0'))
+
+- name: Assess | Check TLS 1.1 is disabled
+  ansible.builtin.set_fact:
+    pqc_risk_findings: "{{ pqc_risk_findings + [finding] }}"
+  vars:
+    finding:
+      category: schannel_protocols
+      finding: "TLS 1.1 is not explicitly disabled in Schannel registry"
+      risk: critical
+      current_value: "TLS 1.1 registry entry missing or Enabled=1"
+      target_value: "TLS 1.1 Server and Client Enabled=0"
+      cnsa_note: "CNSA 2.0 prohibits TLS 1.1"
+      remediation: "Set HKLM:\\SCHANNEL\\Protocols\\TLS 1.1\\Server\\Enabled = 0"
+  when: >
+    pqc_inventory.schannel.protocols | join('\n') |
+    regex_search('TLS 1.1.Server.Enabled=1') is not none or
+    not (pqc_inventory.schannel.protocols | join('\n') | regex_search('TLS 1.1'))
+
+- name: Assess | Check SSL 2.0 / 3.0 disabled
+  ansible.builtin.set_fact:
+    pqc_risk_findings: "{{ pqc_risk_findings + [finding] }}"
+  vars:
+    finding:
+      category: schannel_protocols
+      finding: "SSL 2.0 or SSL 3.0 may not be explicitly disabled"
+      risk: critical
+      current_value: "SSL registry entries not explicitly set to Enabled=0"
+      target_value: "SSL 2.0 and SSL 3.0 Enabled=0"
+      cnsa_note: "SSLv2/3 prohibited under CNSA 2.0"
+      remediation: "Set Enabled=0 for SSL 2.0 and SSL 3.0 in Schannel registry"
+  when: >
+    not (pqc_inventory.schannel.protocols | join('\n') | regex_search('SSL 2.0.Server.Enabled=0')) or
+    not (pqc_inventory.schannel.protocols | join('\n') | regex_search('SSL 3.0.Server.Enabled=0'))
+
+- name: Assess | Check for banned cipher suites in active list
+  ansible.builtin.set_fact:
+    pqc_risk_findings: "{{ pqc_risk_findings + [finding] }}"
+  vars:
+    finding:
+      category: cipher_suites
+      finding: "Banned cipher suite active: {{ item }}"
+      risk: "{{ 'critical' if ('RC4' in item or 'NULL' in item or '3DES' in item or 'DES' in item) else 'high' }}"
+      current_value: "{{ item }} is in the active cipher suite list"
+      target_value: "Cipher suite disabled"
+      cnsa_note: "{{ 'RC4, 3DES, DES, NULL cipher suites are prohibited under CNSA 2.0' if ('RC4' in item or 'NULL' in item or '3DES' in item or 'DES' in item) else 'Non-CNSA 2.0 cipher suites should be disabled' }}"
+      remediation: "Run: Disable-TlsCipherSuite -Name '{{ item }}'"
+  loop: "{{ pqc_win_banned_cipher_suites }}"
+  when: item in pqc_inventory.tls.active_cipher_suites
+
+- name: Assess | Check weak Schannel ciphers in registry
+  ansible.builtin.set_fact:
+    pqc_risk_findings: "{{ pqc_risk_findings + [finding] }}"
+  vars:
+    finding:
+      category: schannel_ciphers
+      finding: "Weak Schannel cipher not explicitly disabled in registry: {{ item }}"
+      risk: "{{ 'critical' if ('RC4' in item or 'DES' in item or 'NULL' in item) else 'high' }}"
+      current_value: "{{ item }} has no explicit Enabled=0 registry entry"
+      target_value: "{{ item }} Enabled=0 in Schannel registry"
+      cnsa_note: "RC4, DES, NULL, Triple DES ciphers prohibited under CNSA 2.0"
+      remediation: "Set HKLM:\\SCHANNEL\\Ciphers\\{{ item }}\\Enabled = 0"
+  loop: "{{ pqc_win_banned_ciphers }}"
+  when: >
+    not (pqc_inventory.schannel.ciphers_registry | join('\n') | regex_search(item | regex_escape + '.*Enabled=0'))
+
+- name: Assess | Check SHA-1 hash algorithm status
+  ansible.builtin.set_fact:
+    pqc_risk_findings: "{{ pqc_risk_findings + [finding] }}"
+  vars:
+    finding:
+      category: schannel_hashes
+      finding: "SHA-1 (SHA) hash not explicitly disabled in Schannel registry"
+      risk: high
+      current_value: "SHA hash algorithm Enabled not explicitly set to 0"
+      target_value: "SHA Enabled=0"
+      cnsa_note: "SHA-1 is prohibited under CNSA 2.0; use SHA-384 or SHA-512"
+      remediation: "Set HKLM:\\SCHANNEL\\Hashes\\SHA\\Enabled = 0"
+  when: >
+    not (pqc_inventory.schannel.hashes_registry | join('\n') | regex_search('SHA\|Enabled=0'))
+
+- name: Assess | Check MD5 hash algorithm status
+  ansible.builtin.set_fact:
+    pqc_risk_findings: "{{ pqc_risk_findings + [finding] }}"
+  vars:
+    finding:
+      category: schannel_hashes
+      finding: "MD5 hash not explicitly disabled in Schannel registry"
+      risk: critical
+      current_value: "MD5 Enabled not explicitly set to 0"
+      target_value: "MD5 Enabled=0"
+      cnsa_note: "MD5 is prohibited under CNSA 2.0"
+      remediation: "Set HKLM:\\SCHANNEL\\Hashes\\MD5\\Enabled = 0"
+  when: >
+    not (pqc_inventory.schannel.hashes_registry | join('\n') | regex_search('MD5\|Enabled=0'))
+
+- name: Assess | Check .NET strong crypto not enforced
+  ansible.builtin.set_fact:
+    pqc_risk_findings: "{{ pqc_risk_findings + [finding] }}"
+  vars:
+    finding:
+      category: dotnet_crypto
+      finding: ".NET Framework strong cryptography not explicitly enabled"
+      risk: high
+      current_value: "SchUseStrongCrypto not set to 1 for .NET 4.x"
+      target_value: "SchUseStrongCrypto=1, SystemDefaultTlsVersions=1"
+      cnsa_note: ".NET apps default to weak TLS settings unless SchUseStrongCrypto is enforced"
+      remediation: "Set SchUseStrongCrypto=1 and SystemDefaultTlsVersions=1 in .NET registry"
+  when: >
+    not (pqc_inventory.dotnet.crypto_settings | join('\n') | regex_search('SchUseStrongCrypto=1'))
+
+- name: Assess | Check PQC hybrid cipher suite support
+  ansible.builtin.set_fact:
+    pqc_risk_findings: "{{ pqc_risk_findings + [finding] }}"
+  vars:
+    finding:
+      category: pqc_support
+      finding: "Windows build {{ pqc_inventory.win_build }} supports PQC hybrid KEX but no PQC cipher suites detected"
+      risk: medium
+      current_value: "No ML-KEM hybrid cipher suites in active list"
+      target_value: "TLS_AES_256_GCM_SHA384 with ML-KEM hybrid key exchange"
+      cnsa_note: "Windows 11 24H2 / Server 2025 (build 26100+) support ML-KEM hybrid TLS"
+      remediation: "Enable KB5042099 or equivalent update; use Set-TlsCipherSuite for PQC ordering"
+  when:
+    - pqc_inventory.win_build | int >= pqc_win_pqc_hybrid_min_build
+    - not (pqc_inventory.tls.active_cipher_suites | join(' ') | regex_search('kyber|mlkem|ML-KEM', ignorecase=True))
+
+- name: Assess | Check TLS 1.3 availability
+  ansible.builtin.set_fact:
+    pqc_risk_findings: "{{ pqc_risk_findings + [finding] }}"
+  vars:
+    finding:
+      category: tls_version
+      finding: "TLS 1.3 cipher suites not detected in active list"
+      risk: medium
+      current_value: "No TLS 1.3 cipher suites (TLS_AES_*) found"
+      target_value: "TLS_AES_256_GCM_SHA384 and TLS_CHACHA20_POLY1305_SHA256 active"
+      cnsa_note: "CNSA 2.0 requires TLS 1.3 for new deployments"
+      remediation: "Ensure Windows build supports TLS 1.3 (Server 2022+ / Win 11) and not disabled in Schannel"
+  when: >
+    not (pqc_inventory.tls.active_cipher_suites | join('\n') | regex_search('TLS_AES_'))
+
+- name: Assess | Check TPM presence
+  ansible.builtin.set_fact:
+    pqc_risk_findings: "{{ pqc_risk_findings + [finding] }}"
+  vars:
+    finding:
+      category: hardware
+      finding: "No TPM detected - hardware root of trust unavailable"
+      risk: medium
+      current_value: "{{ pqc_inventory.hardware.tpm }}"
+      target_value: "TPM 2.0 present and enabled"
+      cnsa_note: "NSA advisory prioritizes quantum-resistant hardware roots of trust"
+      remediation: "Enable TPM 2.0 in BIOS/UEFI; consider hardware with native PQC TPM support"
+  when: "'TPM_Present:false' in pqc_inventory.hardware.tpm or 'TPM_Ready:False' in pqc_inventory.hardware.tpm"
+
+- name: Assess | Check RDP security settings
+  ansible.builtin.set_fact:
+    pqc_risk_findings: "{{ pqc_risk_findings + [finding] }}"
+  vars:
+    finding:
+      category: rdp_security
+      finding: "RDP not configured to require TLS (SecurityLayer != 2)"
+      risk: high
+      current_value: "{{ pqc_inventory.services.rdp | join(' ') }}"
+      target_value: "SecurityLayer=2 (SSL/TLS), MinEncryptionLevel=3 (High), NLA=1"
+      cnsa_note: "RDP must use TLS for all connections under CNSA 2.0 network security requirements"
+      remediation: "Set SecurityLayer=2, MinEncryptionLevel=3, UserAuthentication=1 via GPO or registry"
+  when: >
+    not (pqc_inventory.services.rdp | join('\n') | regex_search('SecurityLayer=2')) or
+    pqc_inventory.services.rdp | join('\n') | regex_search('RDP using default settings')
+
+- name: Assess | Compute overall risk score
+  ansible.builtin.set_fact:
+    pqc_overall_risk_score: >-
+      {{ pqc_risk_findings | selectattr('risk', 'equalto', 'critical') | list | length * 10 +
+         pqc_risk_findings | selectattr('risk', 'equalto', 'high') | list | length * 7 +
+         pqc_risk_findings | selectattr('risk', 'equalto', 'medium') | list | length * 4 +
+         pqc_risk_findings | selectattr('risk', 'equalto', 'low') | list | length * 1 }}
+
+- name: Assess | Determine overall risk level
+  ansible.builtin.set_fact:
+    pqc_overall_risk_level: >-
+      {%- if pqc_overall_risk_score | int >= 20 -%}critical
+      {%- elif pqc_overall_risk_score | int >= 10 -%}high
+      {%- elif pqc_overall_risk_score | int >= 4 -%}medium
+      {%- else -%}low{%- endif -%}
+
+- name: Assess | Display risk summary
+  ansible.builtin.debug:
+    msg:
+      - "===== PQC Windows Risk Assessment Summary ====="
+      - "Host: {{ ansible_fqdn }} (Windows {{ pqc_inventory.win_build }})"
+      - "Overall Risk Level: {{ pqc_overall_risk_level | upper }}"
+      - "Overall Risk Score: {{ pqc_overall_risk_score }}"
+      - "Total Findings: {{ pqc_risk_findings | length }}"
+      - "  Critical: {{ pqc_risk_findings | selectattr('risk', 'equalto', 'critical') | list | length }}"
+      - "  High:     {{ pqc_risk_findings | selectattr('risk', 'equalto', 'high') | list | length }}"
+      - "  Medium:   {{ pqc_risk_findings | selectattr('risk', 'equalto', 'medium') | list | length }}"
+      - "  Low:      {{ pqc_risk_findings | selectattr('risk', 'equalto', 'low') | list | length }}"
+      - "================================================"

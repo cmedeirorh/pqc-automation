@@ -1,0 +1,51 @@
+---
+# ============================================================
+# Phase 3b: TLS Cipher Suite Hardening
+# Uses PowerShell TLS cmdlets + cipher suite registry ordering
+# ============================================================
+
+- name: Cipher | Disable banned TLS cipher suites
+  ansible.windows.win_shell: |
+    $suite = '{{ item }}'
+    $current = Get-TlsCipherSuite -Name $suite -ErrorAction SilentlyContinue
+    if ($current) {
+      Disable-TlsCipherSuite -Name $suite -ErrorAction SilentlyContinue
+      Write-Output "DISABLED:$suite"
+    } else {
+      Write-Output "NOT_PRESENT:$suite"
+    }
+  loop: "{{ pqc_win_banned_cipher_suites }}"
+  register: pqc_win_cipher_disable_results
+  changed_when: "'DISABLED:' in item.stdout"
+
+- name: Cipher | Enable CNSA 2.0 compliant cipher suites
+  ansible.windows.win_shell: |
+    $suite = '{{ item }}'
+    $current = Get-TlsCipherSuite -Name $suite -ErrorAction SilentlyContinue
+    if (-not $current) {
+      Enable-TlsCipherSuite -Name $suite -Position 0 -ErrorAction SilentlyContinue
+      Write-Output "ENABLED:$suite"
+    } else {
+      Write-Output "ALREADY_PRESENT:$suite"
+    }
+  loop: "{{ pqc_win_allowed_cipher_suites }}"
+  register: pqc_win_cipher_enable_results
+  changed_when: "'ENABLED:' in item.stdout"
+  failed_when: false
+
+- name: Cipher | Set cipher suite priority order via registry
+  ansible.windows.win_regedit:
+    path: 'HKLM:\SOFTWARE\Policies\Microsoft\Cryptography\Configuration\SSL\00010002'
+    name: Functions
+    data: "{{ pqc_win_allowed_cipher_suites | join(',') }}"
+    type: string
+
+- name: Cipher | Verify active cipher suites post-change
+  ansible.windows.win_shell: |
+    Get-TlsCipherSuite | Select-Object -ExpandProperty Name
+  register: pqc_win_cipher_verify
+  changed_when: false
+
+- name: Cipher | Display active cipher suites
+  ansible.builtin.debug:
+    msg: "Active cipher suites after hardening: {{ pqc_win_cipher_verify.stdout_lines }}"

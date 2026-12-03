@@ -1,0 +1,45 @@
+---
+# ============================================================
+# Phase 4b: Generate Cryptographic Bill of Materials (CBOM) - Windows
+# CycloneDX 1.6 format
+# ============================================================
+
+- name: CBOM | Generate CycloneDX 1.6 CBOM for Windows
+  ansible.windows.win_template:
+    src: cbom.json.j2
+    dest: "{{ pqc_win_report_dir }}\\cbom_{{ ansible_hostname }}_{{ ansible_date_time.date }}.json"
+
+- name: CBOM | Validate CBOM JSON is well-formed
+  ansible.windows.win_shell: |
+    python -c "
+    import json, sys
+    try:
+        with open(r'{{ pqc_win_report_dir }}\cbom_{{ ansible_hostname }}_{{ ansible_date_time.date }}.json') as f:
+            data = json.load(f)
+        print('VALID: bomFormat=' + data.get('bomFormat','?') + ' specVersion=' + data.get('specVersion','?'))
+        print('Components: ' + str(len(data.get('components',[]))))
+        print('Vulnerabilities: ' + str(len(data.get('vulnerabilities',[]))))
+    except Exception as e:
+        print('INVALID: ' + str(e))
+        sys.exit(1)
+    "
+  register: pqc_win_cbom_validation
+  changed_when: false
+  failed_when: "'INVALID' in pqc_win_cbom_validation.stdout"
+
+- name: CBOM | Display CBOM summary
+  ansible.builtin.debug:
+    msg:
+      - "===== CBOM (Cryptographic Bill of Materials) - Windows ====="
+      - "Host: {{ ansible_fqdn }}"
+      - "Format: CycloneDX 1.6"
+      - "File: {{ pqc_win_report_dir }}\\cbom_{{ ansible_hostname }}_{{ ansible_date_time.date }}.json"
+      - "{{ pqc_win_cbom_validation.stdout_lines | join(' | ') }}"
+      - "========================================================"
+
+- name: CBOM | Fetch CBOM to controller
+  ansible.builtin.fetch:
+    src: "{{ pqc_win_report_dir }}\\cbom_{{ ansible_hostname }}_{{ ansible_date_time.date }}.json"
+    dest: "{{ pqc_cbom_local_dir }}/{{ ansible_hostname }}/"
+    flat: true
+  when: pqc_cbom_fetch_to_controller | default(false) | bool

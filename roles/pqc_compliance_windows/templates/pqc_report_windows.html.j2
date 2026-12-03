@@ -1,0 +1,893 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>PQC Compliance Report (Windows) - {{ pqc_full_report.metadata.host }}</title>
+<style>
+  :root {
+    --rh-red: #EE0000;
+    --rh-dark: #151515;
+    --rh-gray: #3c3f42;
+    --rh-light: #f5f5f5;
+    --risk-critical: #dc3545;
+    --risk-high: #fd7e14;
+    --risk-medium: #ffc107;
+    --risk-low: #28a745;
+    --pass: #28a745;
+    --fail: #dc3545;
+    --na: #6c757d;
+    --review: #6c757d;
+    --win-blue: #0078d4;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: 'Red Hat Display', 'Segoe UI', 'Liberation Sans', Arial, sans-serif; background: #f0f0f0; color: #333; }
+  header { background: var(--rh-dark); color: white; padding: 24px 40px; display: flex; align-items: center; gap: 20px; }
+  header .logo { font-size: 28px; font-weight: 700; color: var(--rh-red); letter-spacing: -1px; }
+  header h1 { font-size: 20px; font-weight: 400; color: #ccc; }
+  header .platform-badge { background: var(--win-blue); color: white; padding: 4px 10px; border-radius: 4px; font-size: 12px; font-weight: 700; margin-top: 4px; display: inline-block; }
+  header .meta { margin-left: auto; text-align: right; font-size: 13px; color: #aaa; line-height: 1.6; }
+  .container { max-width: 1200px; margin: 32px auto; padding: 0 20px; }
+  .card { background: white; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,0.08); margin-bottom: 24px; overflow: hidden; }
+  .card-header { padding: 16px 24px; background: var(--rh-dark); color: white; font-size: 16px; font-weight: 600; border-left: 4px solid var(--rh-red); }
+  .card-header.windows { border-left-color: var(--win-blue); }
+  .card-body { padding: 24px; }
+  .summary-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 16px; margin-bottom: 20px; }
+  .stat-card { background: var(--rh-light); border-radius: 6px; padding: 16px; text-align: center; }
+  .stat-card .value { font-size: 32px; font-weight: 700; line-height: 1; }
+  .stat-card .label { font-size: 11px; color: #666; margin-top: 6px; text-transform: uppercase; letter-spacing: 0.5px; }
+  .risk-badge { display: inline-block; padding: 4px 12px; border-radius: 20px; color: white; font-size: 12px; font-weight: 700; text-transform: uppercase; }
+  .risk-critical { background: var(--risk-critical); }
+  .risk-high { background: var(--risk-high); }
+  .risk-medium { background: var(--risk-medium); color: #333; }
+  .risk-low { background: var(--risk-low); }
+  .status-pass { color: var(--pass); font-weight: 600; }
+  .status-fail { color: var(--fail); font-weight: 600; }
+  .status-na { color: var(--na); font-weight: 600; }
+  .status-review { color: var(--review); font-weight: 600; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th { background: #f8f8f8; border-bottom: 2px solid #dee2e6; padding: 10px 12px; text-align: left; font-weight: 600; color: #555; font-size: 12px; text-transform: uppercase; letter-spacing: 0.5px; }
+  td { padding: 10px 12px; border-bottom: 1px solid #f0f0f0; vertical-align: top; }
+  tr:last-child td { border-bottom: none; }
+  tr:hover td { background: #fafafa; }
+  .info-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .info-item { margin-bottom: 10px; }
+  .info-label { font-size: 11px; text-transform: uppercase; color: #888; letter-spacing: 0.5px; margin-bottom: 2px; }
+  .info-value { font-size: 14px; font-weight: 500; font-family: monospace; }
+  .checklist-item { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid #f0f0f0; }
+  .check-icon { font-size: 18px; width: 24px; text-align: center; }
+  .finding-remediation { font-size: 12px; color: #666; margin-top: 4px; font-style: italic; }
+  .advisory-box { background: #fff3cd; border: 1px solid #ffc107; border-radius: 6px; padding: 16px; margin-bottom: 20px; }
+  .advisory-box strong { color: #856404; }
+  .info-box { background: #cfe2ff; border: 1px solid #9ec5fe; border-radius: 6px; padding: 12px 16px; margin-bottom: 16px; font-size: 13px; color: #084298; }
+  footer { background: var(--rh-dark); color: #aaa; text-align: center; padding: 20px; font-size: 12px; margin-top: 40px; }
+  footer a { color: var(--rh-red); text-decoration: none; }
+  .algo-pill { display: inline-block; background: #e9ecef; border-radius: 4px; padding: 2px 8px; font-size: 11px; font-family: monospace; margin: 2px; }
+  .algo-pill.quantum-safe { background: #d4edda; color: #155724; }
+  .algo-pill.quantum-vulnerable { background: #f8d7da; color: #721c24; }
+  .algo-pill.cnsa-compliant { background: #cff4fc; color: #055160; }
+  .algo-pill.cnsa-banned { background: #f8d7da; color: #721c24; }
+  .proto-row-disabled { background: #d4edda; }
+  .proto-row-enabled { background: #f8d7da; }
+  .proto-row-required { background: #d4edda; }
+  .proto-row-default { background: #fff3cd; }
+  pre { background: #1e1e1e; color: #d4d4d4; padding: 16px; border-radius: 6px; font-size: 12px; overflow-x: auto; white-space: pre-wrap; word-break: break-all; }
+  .tpm-ok { color: var(--pass); font-weight: 600; }
+  .tpm-fail { color: var(--fail); font-weight: 600; }
+  .section-note { font-size: 12px; color: #888; font-style: italic; margin-bottom: 12px; }
+  @media(max-width: 768px) { .info-grid { grid-template-columns: 1fr; } header { flex-direction: column; align-items: flex-start; } header .meta { margin-left: 0; text-align: left; } }
+</style>
+</head>
+<body>
+
+<header>
+  <div>
+    <div class="logo">Red Hat</div>
+    <h1>Post-Quantum Cryptography Compliance Report</h1>
+    <span class="platform-badge">&#x229E; Windows</span>
+  </div>
+  <div class="meta">
+    <div><strong>Host:</strong> {{ pqc_full_report.metadata.host }}</div>
+    <div><strong>IP:</strong> {{ pqc_full_report.metadata.ip_address }}</div>
+    <div><strong>OS Build:</strong> {{ pqc_full_report.executive_summary.win_build }}</div>
+    <div><strong>Generated:</strong> {{ pqc_full_report.metadata.generated_at }}</div>
+    <div><strong>Mode:</strong> {{ pqc_full_report.metadata.role_mode | upper }}</div>
+  </div>
+</header>
+
+<div class="container">
+
+  <div class="advisory-box">
+    <strong>&#9888; NSA Advisory &mdash; December 2026:</strong>
+    The National Security Agency issued a Cybersecurity Advisory urging <em>immediate</em> acceleration of
+    Post-Quantum Cryptography (PQC) transitions for National Security Systems. New cryptographic discoveries
+    and &ldquo;Harvest Now, Decrypt Later&rdquo; attacks make this critical. This report assesses Windows Schannel,
+    TLS configuration, certificate stores, and RDP/IIS/SSH hardening against
+    <strong>CNSA 2.0</strong> and NIST FIPS 203/204/205 requirements.
+  </div>
+
+  <!-- Executive Summary -->
+  <div class="card">
+    <div class="card-header">&#128203; Executive Summary</div>
+    <div class="card-body">
+      <div class="summary-grid">
+        <div class="stat-card">
+          <div class="value" style="color:
+            {% if pqc_full_report.executive_summary.overall_risk_level == 'critical' %}var(--risk-critical)
+            {% elif pqc_full_report.executive_summary.overall_risk_level == 'high' %}var(--risk-high)
+            {% elif pqc_full_report.executive_summary.overall_risk_level == 'medium' %}var(--risk-medium)
+            {% else %}var(--risk-low){% endif %}">
+            {{ pqc_full_report.executive_summary.overall_risk_level | upper }}
+          </div>
+          <div class="label">Overall Risk</div>
+        </div>
+        <div class="stat-card">
+          <div class="value">{{ pqc_full_report.executive_summary.overall_risk_score }}</div>
+          <div class="label">Risk Score</div>
+        </div>
+        <div class="stat-card">
+          <div class="value" style="color:var(--risk-critical)">{{ pqc_full_report.executive_summary.critical_findings }}</div>
+          <div class="label">Critical</div>
+        </div>
+        <div class="stat-card">
+          <div class="value" style="color:var(--risk-high)">{{ pqc_full_report.executive_summary.high_findings }}</div>
+          <div class="label">High</div>
+        </div>
+        <div class="stat-card">
+          <div class="value" style="color:var(--risk-medium)">{{ pqc_full_report.executive_summary.medium_findings }}</div>
+          <div class="label">Medium</div>
+        </div>
+        <div class="stat-card">
+          <div class="value" style="color:var(--risk-low)">{{ pqc_full_report.executive_summary.low_findings }}</div>
+          <div class="label">Low</div>
+        </div>
+        <div class="stat-card">
+          <div class="value">{{ pqc_full_report.executive_summary.cert_count }}</div>
+          <div class="label">Certs Found</div>
+        </div>
+        <div class="stat-card">
+          <div class="value" style="color:{% if pqc_full_report.executive_summary.expiring_certs | int > 0 %}var(--risk-critical){% else %}var(--risk-low){% endif %}">
+            {{ pqc_full_report.executive_summary.expiring_certs }}</div>
+          <div class="label">Expiring (&lt;30d)</div>
+        </div>
+        <div class="stat-card">
+          <div class="value">{{ pqc_full_report.executive_summary.tls_cipher_count }}</div>
+          <div class="label">Active Ciphers</div>
+        </div>
+      </div>
+
+      {% if pqc_full_report.executive_summary.pqc_hybrid_supported %}
+      <div class="info-box">
+        &#127381; <strong>PQC Hybrid KEX Capable:</strong> Windows build {{ pqc_full_report.executive_summary.win_build }}
+        supports ML-KEM hybrid key exchange (Windows 11 24H2 / Server 2025 feature).
+        Verify KB5042099 or later is installed and PQC cipher suite ordering is configured.
+      </div>
+      {% endif %}
+    </div>
+  </div>
+
+  <!-- System Information -->
+  <div class="card">
+    <div class="card-header windows">&#128187; System Information</div>
+    <div class="card-body">
+      <div class="info-grid">
+        <div>
+          <div class="info-item">
+            <div class="info-label">Hostname</div>
+            <div class="info-value">{{ pqc_full_report.inventory.host }}</div>
+          </div>
+          <div class="info-item">
+            <div class="info-label">Operating System</div>
+            <div class="info-value">{{ pqc_full_report.inventory.os.distribution }} {{ pqc_full_report.inventory.os.version }}</div>
+          </div>
+          <div class="info-item">
+            <div class="info-label">Windows Build Number</div>
+            <div class="info-value">
+              {{ pqc_full_report.executive_summary.win_build }}
+              {% if pqc_full_report.executive_summary.win_build | int >= 26100 %}
+                <span class="risk-badge risk-low" style="font-size:10px">SERVER 2025 / WIN11 24H2</span>
+              {% elif pqc_full_report.executive_summary.win_build | int >= 20348 %}
+                <span class="risk-badge risk-medium" style="font-size:10px">SERVER 2022</span>
+              {% elif pqc_full_report.executive_summary.win_build | int >= 17763 %}
+                <span class="risk-badge risk-medium" style="font-size:10px">SERVER 2019</span>
+              {% else %}
+                <span class="risk-badge risk-critical" style="font-size:10px">LEGACY - UPGRADE REQUIRED</span>
+              {% endif %}
+            </div>
+          </div>
+          <div class="info-item">
+            <div class="info-label">Architecture</div>
+            <div class="info-value">{{ pqc_full_report.inventory.os.architecture }}</div>
+          </div>
+        </div>
+        <div>
+          <div class="info-item">
+            <div class="info-label">PQC Hybrid KEX Support</div>
+            <div class="info-value">
+              {% if pqc_full_report.executive_summary.pqc_hybrid_supported %}
+                <span class="risk-badge risk-low">SUPPORTED (ML-KEM)</span>
+              {% else %}
+                <span class="risk-badge risk-medium">NOT SUPPORTED (upgrade to build 26100+)</span>
+              {% endif %}
+            </div>
+          </div>
+          <div class="info-item">
+            <div class="info-label">TPM Status</div>
+            <div class="info-value">
+              {% set tpm = pqc_full_report.inventory.hardware.tpm %}
+              {% if 'TPM_Present:True' in tpm and 'TPM_Ready:True' in tpm %}
+                <span class="tpm-ok">&#10004; TPM Present &amp; Ready</span>
+              {% elif 'TPM_Present:True' in tpm %}
+                <span class="tpm-fail">&#9888; TPM Present but Not Ready</span>
+              {% else %}
+                <span class="tpm-fail">&#10008; No TPM Detected</span>
+              {% endif %}
+            </div>
+          </div>
+          <div class="info-item">
+            <div class="info-label">IIS Status</div>
+            <div class="info-value">
+              {% if 'IIS_STATUS:Running' in pqc_full_report.inventory.services.iis | join(' ') %}
+                <span class="risk-badge risk-medium">IIS RUNNING</span>
+              {% elif 'IIS_STATUS:not_installed' in pqc_full_report.inventory.services.iis | join(' ') %}
+                <span style="color:#888">Not Installed</span>
+              {% else %}
+                <span class="risk-badge risk-low">IIS Stopped</span>
+              {% endif %}
+            </div>
+          </div>
+          <div class="info-item">
+            <div class="info-label">OpenSSH (sshd)</div>
+            <div class="info-value">
+              {% if pqc_full_report.inventory.ssh.installed %}
+                <span class="risk-badge risk-medium">INSTALLED</span>
+              {% else %}
+                <span style="color:#888">Not Installed</span>
+              {% endif %}
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Schannel Protocol Analysis -->
+  <div class="card">
+    <div class="card-header windows">&#128274; Schannel TLS Protocol Status</div>
+    <div class="card-body">
+      <p class="section-note">
+        Windows Schannel protocol status is read from registry:
+        HKLM\SYSTEM\CurrentControlSet\Control\SecurityProviders\SCHANNEL\Protocols.
+        Missing registry entries mean the OS default applies (which may still allow weak protocols on older builds).
+      </p>
+      <table>
+        <thead>
+          <tr>
+            <th>Protocol</th>
+            <th>Role</th>
+            <th>Enabled Value</th>
+            <th>Disabled By Default</th>
+            <th>CNSA 2.0 Status</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for proto_line in pqc_full_report.inventory.schannel.protocols %}
+          {% set parts = proto_line.split('|') %}
+          {% if parts | length >= 4 %}
+          {% set proto_name = parts[0] %}
+          {% set role = parts[1] %}
+          {% set enabled_raw = parts[2] | replace('Enabled=', '') %}
+          {% set dbd_raw = parts[3] | replace('DisabledByDefault=', '') %}
+          {% set is_weak = proto_name in ['SSL 2.0', 'SSL 3.0', 'TLS 1.0', 'TLS 1.1'] %}
+          {% set is_strong = proto_name in ['TLS 1.2', 'TLS 1.3'] %}
+          <tr>
+            <td style="font-weight:600">{{ proto_name }}</td>
+            <td>{{ role }}</td>
+            <td>
+              {% if enabled_raw == '0' %}
+                <span class="risk-badge risk-low">DISABLED (0)</span>
+              {% elif enabled_raw == '1' %}
+                <span class="risk-badge {% if is_weak %}risk-critical{% else %}risk-low{% endif %}">ENABLED (1)</span>
+              {% else %}
+                <span style="color:#888;font-style:italic">Not Set (OS Default)</span>
+              {% endif %}
+            </td>
+            <td>
+              {% if dbd_raw == '1' %}
+                <span style="color:var(--pass)">Yes</span>
+              {% elif dbd_raw == '0' %}
+                <span style="color:var(--fail)">No</span>
+              {% else %}
+                <span style="color:#888">Not Set</span>
+              {% endif %}
+            </td>
+            <td>
+              {% if is_weak and enabled_raw == '0' %}
+                <span class="risk-badge risk-low">COMPLIANT</span>
+              {% elif is_weak and enabled_raw == '1' %}
+                <span class="risk-badge risk-critical">NON-COMPLIANT</span>
+              {% elif is_weak %}
+                <span class="risk-badge risk-high">REVIEW - Not Explicitly Disabled</span>
+              {% elif is_strong and enabled_raw == '1' %}
+                <span class="risk-badge risk-low">COMPLIANT</span>
+              {% elif is_strong %}
+                <span class="risk-badge risk-medium">VERIFY - Not Explicitly Enabled</span>
+              {% else %}
+                <span style="color:#888">N/A</span>
+              {% endif %}
+            </td>
+          </tr>
+          {% endif %}
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- Active TLS Cipher Suites -->
+  <div class="card">
+    <div class="card-header windows">&#128272; Active TLS Cipher Suites</div>
+    <div class="card-body">
+      <p class="section-note">Cipher suites currently active in Windows (via Get-TlsCipherSuite). CNSA 2.0 requires AES-256-GCM and disallows RC4, 3DES, DES, NULL, and RSA key exchange.</p>
+      {% set banned_suites = ['TLS_RSA_WITH_AES_128_CBC_SHA', 'TLS_RSA_WITH_AES_256_CBC_SHA',
+         'TLS_RSA_WITH_AES_128_CBC_SHA256', 'TLS_RSA_WITH_AES_256_CBC_SHA256',
+         'TLS_RSA_WITH_AES_128_GCM_SHA256', 'TLS_RSA_WITH_3DES_EDE_CBC_SHA',
+         'TLS_RSA_WITH_RC4_128_SHA', 'TLS_RSA_WITH_RC4_128_MD5',
+         'TLS_RSA_WITH_NULL_SHA256', 'TLS_RSA_WITH_NULL_SHA',
+         'TLS_RSA_WITH_NULL_MD5', 'TLS_RSA_WITH_DES_CBC_SHA'] %}
+      {% set allowed_suites = ['TLS_AES_256_GCM_SHA384', 'TLS_CHACHA20_POLY1305_SHA256',
+         'TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384', 'TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384',
+         'TLS_DHE_RSA_WITH_AES_256_GCM_SHA384'] %}
+      <table>
+        <thead>
+          <tr>
+            <th>Cipher Suite</th>
+            <th>TLS Version</th>
+            <th>Key Exchange</th>
+            <th>CNSA 2.0 Status</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for suite in pqc_full_report.inventory.tls.active_cipher_suites %}
+          <tr>
+            <td style="font-family:monospace;font-size:12px">{{ suite }}</td>
+            <td>
+              {% if suite.startswith('TLS_AES_') or suite.startswith('TLS_CHACHA20') %}
+                <span style="color:var(--pass);font-weight:600">TLS 1.3</span>
+              {% elif 'TLS_' in suite %}
+                TLS 1.2
+              {% else %}
+                Legacy
+              {% endif %}
+            </td>
+            <td>
+              {% if 'ECDHE' in suite %}
+                <span class="algo-pill quantum-safe">ECDHE</span>
+              {% elif 'DHE' in suite %}
+                <span class="algo-pill quantum-safe">DHE</span>
+              {% elif suite in allowed_suites and suite.startswith('TLS_AES_') %}
+                <span class="algo-pill quantum-safe">TLS 1.3 Built-in</span>
+              {% elif 'RSA' in suite and 'ECDHE' not in suite and 'DHE' not in suite %}
+                <span class="algo-pill quantum-vulnerable">RSA (static)</span>
+              {% elif 'RC4' in suite %}
+                <span class="algo-pill quantum-vulnerable">RC4</span>
+              {% else %}
+                <span class="algo-pill">Unknown</span>
+              {% endif %}
+            </td>
+            <td>
+              {% if suite in banned_suites %}
+                <span class="risk-badge risk-critical">PROHIBITED - DISABLE</span>
+              {% elif suite in allowed_suites %}
+                <span class="risk-badge risk-low">CNSA 2.0 COMPLIANT</span>
+              {% elif 'AES_256' in suite and ('ECDHE' in suite or 'DHE' in suite) %}
+                <span class="risk-badge risk-medium">ACCEPTABLE (not ideal)</span>
+              {% elif 'AES_128' in suite %}
+                <span class="risk-badge risk-medium">REVIEW - AES-128 not preferred</span>
+              {% else %}
+                <span class="risk-badge risk-high">REVIEW</span>
+              {% endif %}
+            </td>
+          </tr>
+          {% else %}
+          <tr><td colspan="4" style="color:#999;font-style:italic">No cipher suites detected</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- Schannel Registry Cipher/Hash Status -->
+  <div class="card">
+    <div class="card-header windows">&#128275; Schannel Registry - Cipher &amp; Hash Settings</div>
+    <div class="card-body">
+      <div class="info-grid">
+        <div>
+          <h3 style="font-size:14px;margin-bottom:10px;color:#555">Cipher Registry Entries</h3>
+          {% if pqc_full_report.inventory.schannel.ciphers_registry | length > 0 %}
+          <table>
+            <thead><tr><th>Cipher</th><th>Registry Enabled Value</th></tr></thead>
+            <tbody>
+              {% for entry in pqc_full_report.inventory.schannel.ciphers_registry %}
+              {% set parts = entry.split('|') %}
+              <tr>
+                <td style="font-family:monospace;font-size:12px">{{ parts[0] }}</td>
+                <td>
+                  {% set enabled_val = parts[1] | replace('Enabled=', '') if parts | length > 1 else 'unknown' %}
+                  {% set is_banned_cipher = parts[0] in ['NULL', 'RC4 40/128', 'RC4 56/128', 'RC4 64/128', 'RC4 128/128', 'DES 56/56', 'RC2 40/128', 'RC2 56/128', 'RC2 128/128', 'Triple DES 168'] %}
+                  {% if enabled_val == '0' %}
+                    <span class="risk-badge risk-low">DISABLED</span>
+                  {% elif enabled_val == '4294967295' or enabled_val == '-1' %}
+                    <span class="risk-badge {% if is_banned_cipher %}risk-critical{% else %}risk-low{% endif %}">ENABLED</span>
+                  {% else %}
+                    <span style="font-family:monospace">{{ enabled_val }}</span>
+                  {% endif %}
+                </td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+          {% else %}
+          <p style="color:#888;font-style:italic">No explicit cipher registry entries (using system defaults)</p>
+          {% endif %}
+        </div>
+        <div>
+          <h3 style="font-size:14px;margin-bottom:10px;color:#555">Hash Algorithm Registry Entries</h3>
+          {% if pqc_full_report.inventory.schannel.hashes_registry | length > 0 %}
+          <table>
+            <thead><tr><th>Hash Algorithm</th><th>Registry Enabled Value</th></tr></thead>
+            <tbody>
+              {% for entry in pqc_full_report.inventory.schannel.hashes_registry %}
+              {% set parts = entry.split('|') %}
+              <tr>
+                <td style="font-family:monospace;font-size:12px">{{ parts[0] }}</td>
+                <td>
+                  {% set enabled_val = parts[1] | replace('Enabled=', '') if parts | length > 1 else 'unknown' %}
+                  {% set is_banned_hash = parts[0] in ['MD5', 'SHA'] %}
+                  {% if enabled_val == '0' %}
+                    <span class="risk-badge risk-low">DISABLED</span>
+                  {% elif enabled_val == '4294967295' or enabled_val == '-1' %}
+                    <span class="risk-badge {% if is_banned_hash %}risk-critical{% else %}risk-low{% endif %}">ENABLED</span>
+                  {% else %}
+                    <span style="font-family:monospace">{{ enabled_val }}</span>
+                  {% endif %}
+                </td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+          {% else %}
+          <p style="color:#888;font-style:italic">No explicit hash registry entries (using system defaults)</p>
+          {% endif %}
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- .NET Crypto Settings -->
+  <div class="card">
+    <div class="card-header windows">&#9881; .NET Framework Cryptography Settings</div>
+    <div class="card-body">
+      <p class="section-note">SchUseStrongCrypto=1 and SystemDefaultTlsVersions=1 must be set for all .NET applications to use TLS 1.2+ by default. Without this, .NET 4.x applications may downgrade to TLS 1.0.</p>
+      <table>
+        <thead>
+          <tr><th>Registry Path</th><th>SchUseStrongCrypto</th><th>SystemDefaultTlsVersions</th><th>Status</th></tr>
+        </thead>
+        <tbody>
+          {% for entry in pqc_full_report.inventory.dotnet.crypto_settings %}
+          {% if entry != 'No .NET registry entries found' and '|' in entry %}
+          {% set parts = entry.split('|') %}
+          {% set reg_path = parts[0] %}
+          {% set sc_val = parts[1] | replace('SchUseStrongCrypto=', '') if parts | length > 1 else 'None' %}
+          {% set tls_val = parts[2] | replace('SystemDefaultTlsVersions=', '') if parts | length > 2 else 'None' %}
+          <tr>
+            <td style="font-family:monospace;font-size:11px">{{ reg_path | replace('HKLM:\\SOFTWARE\\', '') }}</td>
+            <td>
+              {% if sc_val == '1' %}
+                <span class="risk-badge risk-low">1 (ENABLED)</span>
+              {% elif sc_val == 'None' or sc_val == '' %}
+                <span class="risk-badge risk-high">NOT SET</span>
+              {% else %}
+                <span class="risk-badge risk-critical">{{ sc_val }} (DISABLED)</span>
+              {% endif %}
+            </td>
+            <td>
+              {% if tls_val == '1' %}
+                <span class="risk-badge risk-low">1 (ENABLED)</span>
+              {% elif tls_val == 'None' or tls_val == '' %}
+                <span class="risk-badge risk-high">NOT SET</span>
+              {% else %}
+                <span class="risk-badge risk-medium">{{ tls_val }}</span>
+              {% endif %}
+            </td>
+            <td>
+              {% if sc_val == '1' and tls_val == '1' %}
+                <span class="risk-badge risk-low">COMPLIANT</span>
+              {% else %}
+                <span class="risk-badge risk-high">REMEDIATE</span>
+              {% endif %}
+            </td>
+          </tr>
+          {% endif %}
+          {% else %}
+          <tr><td colspan="4" style="color:#999;font-style:italic">No .NET registry entries found - settings are using OS defaults</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- Windows Certificate Store Audit -->
+  <div class="card">
+    <div class="card-header">&#128196; Windows Certificate Store Audit</div>
+    <div class="card-body">
+      <p class="section-note">Certificates from LocalMachine\My, Root, CA, and WebHosting stores. Quantum-vulnerable algorithms (RSA, ECDSA, DSA, DH) will require replacement when CRQCs are available. Weak keys (&lt;3072-bit RSA, any DSA) require immediate attention.</p>
+      {% if pqc_full_report.certificates | length > 0 %}
+      <table>
+        <thead>
+          <tr>
+            <th>Store</th>
+            <th>Subject (truncated)</th>
+            <th>Algorithm</th>
+            <th>Key Size</th>
+            <th>Expiry</th>
+            <th>Days Left</th>
+            <th>Risk</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for cert in pqc_full_report.certificates %}
+          <tr>
+            <td style="font-weight:600;font-size:12px">{{ cert.Store }}</td>
+            <td style="font-size:12px;max-width:300px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="{{ cert.Subject }}">
+              {{ cert.Subject | truncate(50) }}
+            </td>
+            <td>
+              {% if cert.Algorithm in ['RSA', 'ECDSA', 'DSA', 'DH', 'ECC'] %}
+                <span class="algo-pill quantum-vulnerable">{{ cert.Algorithm }}</span>
+              {% else %}
+                <span class="algo-pill quantum-safe">{{ cert.Algorithm }}</span>
+              {% endif %}
+            </td>
+            <td style="font-family:monospace;font-size:12px">
+              {% if cert.KeySize %}
+                {{ cert.KeySize }} bits
+                {% if cert.Algorithm == 'RSA' and cert.KeySize | int < 3072 %}
+                  <span class="risk-badge risk-critical" style="font-size:10px">WEAK</span>
+                {% endif %}
+              {% else %}
+                &mdash;
+              {% endif %}
+            </td>
+            <td style="font-family:monospace;font-size:12px">{{ cert.Expiry }}</td>
+            <td style="font-family:monospace;font-size:12px">
+              {% if cert.Expired %}
+                <span style="color:var(--risk-critical);font-weight:700">EXPIRED</span>
+              {% elif cert.DaysLeft < 30 %}
+                <span style="color:var(--risk-critical);font-weight:700">{{ cert.DaysLeft }}d</span>
+              {% elif cert.DaysLeft < 90 %}
+                <span style="color:var(--risk-high);font-weight:600">{{ cert.DaysLeft }}d</span>
+              {% else %}
+                {{ cert.DaysLeft }}d
+              {% endif %}
+            </td>
+            <td>
+              {% if cert.Expired %}
+                <span class="risk-badge risk-critical">EXPIRED</span>
+              {% elif cert.WeakKey %}
+                <span class="risk-badge risk-critical">WEAK KEY</span>
+              {% elif cert.DaysLeft < 30 %}
+                <span class="risk-badge risk-critical">EXPIRING SOON</span>
+              {% elif cert.Vulnerable %}
+                <span class="risk-badge risk-high">QUANTUM VULN</span>
+              {% else %}
+                <span class="risk-badge risk-low">OK</span>
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% else %}
+      <p style="color:#999;font-style:italic">No certificate data available</p>
+      {% endif %}
+    </div>
+  </div>
+
+  <!-- RDP Security Settings -->
+  <div class="card">
+    <div class="card-header windows">&#128100; RDP Security Configuration</div>
+    <div class="card-body">
+      <p class="section-note">RDP must use SecurityLayer=2 (SSL/TLS required), MinEncryptionLevel=3 (High/128-bit), and NLA (UserAuthentication=1) per CNSA 2.0 network security requirements.</p>
+      {% if pqc_full_report.inventory.services.rdp | length > 0 %}
+      <table>
+        <thead><tr><th>Registry Path</th><th>SecurityLayer</th><th>MinEncryptionLevel</th><th>NLA Required</th><th>Status</th></tr></thead>
+        <tbody>
+          {% for rdp_entry in pqc_full_report.inventory.services.rdp %}
+          {% if rdp_entry != 'RDP using default settings (no policy override)' and '|' in rdp_entry %}
+          {% set parts = rdp_entry.split('|') %}
+          {% set sec = parts[1] | replace('SecurityLayer=', '') if parts | length > 1 else '' %}
+          {% set enc = parts[2] | replace('MinEncryptionLevel=', '') if parts | length > 2 else '' %}
+          {% set nla = parts[3] | replace('NLA=', '') if parts | length > 3 else '' %}
+          <tr>
+            <td style="font-family:monospace;font-size:11px">{{ parts[0] | replace('HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows NT\\Terminal Services', 'TermServ Policy') | replace('HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Terminal Server\\WinStations\\RDP-Tcp', 'RDP-Tcp') }}</td>
+            <td>
+              {% if sec == '2' %}
+                <span class="risk-badge risk-low">2 (SSL/TLS)</span>
+              {% elif sec and sec != '' and sec != 'None' %}
+                <span class="risk-badge risk-critical">{{ sec }} (Weak)</span>
+              {% else %}
+                <span style="color:#888">Not Set</span>
+              {% endif %}
+            </td>
+            <td>
+              {% if enc == '3' %}
+                <span class="risk-badge risk-low">3 (High)</span>
+              {% elif enc and enc != '' and enc != 'None' %}
+                <span class="risk-badge risk-high">{{ enc }}</span>
+              {% else %}
+                <span style="color:#888">Not Set</span>
+              {% endif %}
+            </td>
+            <td>
+              {% if nla == '1' %}
+                <span class="risk-badge risk-low">Required</span>
+              {% elif nla == '0' %}
+                <span class="risk-badge risk-critical">Disabled</span>
+              {% else %}
+                <span style="color:#888">Not Set</span>
+              {% endif %}
+            </td>
+            <td>
+              {% if sec == '2' and enc == '3' and nla == '1' %}
+                <span class="risk-badge risk-low">COMPLIANT</span>
+              {% elif sec == '2' %}
+                <span class="risk-badge risk-medium">PARTIAL</span>
+              {% else %}
+                <span class="risk-badge risk-high">NON-COMPLIANT</span>
+              {% endif %}
+            </td>
+          </tr>
+          {% endif %}
+          {% endfor %}
+        </tbody>
+      </table>
+      {% if 'RDP using default settings' in pqc_full_report.inventory.services.rdp | join(' ') %}
+      <div style="margin-top:12px;padding:12px;background:#fff3cd;border-radius:4px;font-size:13px">
+        <strong>&#9888; RDP is using OS default settings</strong> &mdash; no explicit security policy is configured.
+        Default settings may allow weak encryption on older Windows builds. Apply GPO or registry settings to enforce TLS (SecurityLayer=2).
+      </div>
+      {% endif %}
+    </div>
+  </div>
+
+  <!-- TPM and BitLocker -->
+  <div class="card">
+    <div class="card-header windows">&#128190; Hardware Security &mdash; TPM &amp; BitLocker</div>
+    <div class="card-body">
+      <div class="info-grid">
+        <div>
+          <h3 style="font-size:14px;margin-bottom:10px;color:#555">TPM Status</h3>
+          <pre>{{ pqc_full_report.inventory.hardware.tpm }}</pre>
+        </div>
+        <div>
+          <h3 style="font-size:14px;margin-bottom:10px;color:#555">BitLocker Volume Status</h3>
+          {% if pqc_full_report.inventory.hardware.bitlocker | length > 0 %}
+          <table>
+            <thead><tr><th>Volume</th><th>Status</th><th>Method</th></tr></thead>
+            <tbody>
+              {% for bl_entry in pqc_full_report.inventory.hardware.bitlocker %}
+              {% if 'VOLUME:' in bl_entry %}
+              {% set parts = bl_entry.split('|') %}
+              <tr>
+                <td style="font-family:monospace">{{ parts[0] | replace('VOLUME:', '') }}</td>
+                <td>{{ parts[1] | replace('STATUS:', '') if parts | length > 1 else '' }}</td>
+                <td style="font-size:12px">{{ parts[2] | replace('METHOD:', '') if parts | length > 2 else '' }}</td>
+              </tr>
+              {% endif %}
+              {% endfor %}
+            </tbody>
+          </table>
+          {% else %}
+          <p style="color:#999;font-style:italic">No BitLocker data available</p>
+          {% endif %}
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Risk Findings -->
+  <div class="card">
+    <div class="card-header">&#9888; Risk Findings</div>
+    <div class="card-body">
+      {% if pqc_full_report.risk_findings | length > 0 %}
+      <table>
+        <thead>
+          <tr><th>Severity</th><th>Category</th><th>Finding</th><th>Remediation</th></tr>
+        </thead>
+        <tbody>
+          {% for finding in pqc_full_report.risk_findings %}
+          <tr>
+            <td><span class="risk-badge risk-{{ finding.risk }}">{{ finding.risk | upper }}</span></td>
+            <td style="font-size:12px;font-weight:600">{{ finding.category | replace('_', ' ') | title }}</td>
+            <td>
+              <div>{{ finding.finding }}</div>
+              <div class="finding-remediation">CNSA 2.0: {{ finding.cnsa_note }}</div>
+              <div class="finding-remediation" style="color:#555;margin-top:2px">
+                Current: <code>{{ finding.current_value | truncate(80) }}</code>
+              </div>
+            </td>
+            <td style="font-size:12px;color:#555;font-family:monospace">{{ finding.remediation }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% else %}
+      <p style="color:var(--pass);font-weight:600">&#10004; No risk findings detected. System appears compliant with CNSA 2.0.</p>
+      {% endif %}
+    </div>
+  </div>
+
+  <!-- CNSA 2.0 Compliance Checklist -->
+  <div class="card">
+    <div class="card-header">&#9989; CNSA 2.0 Compliance Checklist</div>
+    <div class="card-body">
+      {% for item in pqc_full_report.cnsa2_compliance_checklist %}
+      <div class="checklist-item">
+        <div class="check-icon">
+          {% if item.status == 'PASS' %}&#10004;
+          {% elif item.status == 'FAIL' %}&#10008;
+          {% elif item.status == 'N/A' %}&#8505;
+          {% else %}&#9711;{% endif %}
+        </div>
+        <div style="flex:1">
+          <span class="
+            {% if item.status == 'PASS' %}status-pass
+            {% elif item.status == 'FAIL' %}status-fail
+            {% elif item.status == 'N/A' %}status-na
+            {% else %}status-review{% endif %}">
+            [{{ item.status }}]
+          </span>
+          {{ item.item }}
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+
+  <!-- Priority Remediation Actions (Windows) -->
+  <div class="card">
+    <div class="card-header">&#128295; Priority Remediation Actions (Windows / CNSA 2.0)</div>
+    <div class="card-body">
+      <table>
+        <thead><tr><th>#</th><th>Priority</th><th>Action</th><th>Command / Reference</th></tr></thead>
+        <tbody>
+          <tr>
+            <td>1</td>
+            <td><span class="risk-badge risk-critical">CRITICAL</span></td>
+            <td>Disable SSL 2.0, SSL 3.0, TLS 1.0, and TLS 1.1 in Schannel registry</td>
+            <td style="font-family:monospace;font-size:11px">
+              New-Item -Path 'HKLM:\SYSTEM\...\SCHANNEL\Protocols\TLS 1.0\Server' -Force<br>
+              Set-ItemProperty ... -Name Enabled -Value 0 -Type DWORD<br>
+              <em>Or: deploy role with pqc_mode=enforce</em>
+            </td>
+          </tr>
+          <tr>
+            <td>2</td>
+            <td><span class="risk-badge risk-critical">CRITICAL</span></td>
+            <td>Disable RC4, DES, 3DES, NULL ciphers in Schannel registry</td>
+            <td style="font-family:monospace;font-size:11px">
+              New-Item -Path 'HKLM:\...\SCHANNEL\Ciphers\RC4 128/128' -Force<br>
+              Set-ItemProperty ... -Name Enabled -Value 0 -Type DWORD
+            </td>
+          </tr>
+          <tr>
+            <td>3</td>
+            <td><span class="risk-badge risk-critical">CRITICAL</span></td>
+            <td>Disable MD5 and SHA-1 hash algorithms in Schannel</td>
+            <td style="font-family:monospace;font-size:11px">
+              New-Item -Path 'HKLM:\...\SCHANNEL\Hashes\MD5' -Force<br>
+              Set-ItemProperty ... -Name Enabled -Value 0 -Type DWORD
+            </td>
+          </tr>
+          <tr>
+            <td>4</td>
+            <td><span class="risk-badge risk-high">HIGH</span></td>
+            <td>Enforce .NET Framework strong cryptography (SchUseStrongCrypto)</td>
+            <td style="font-family:monospace;font-size:11px">
+              Set-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\.NETFramework\v4.0.30319'<br>
+              -Name SchUseStrongCrypto -Value 1 -Type DWORD
+            </td>
+          </tr>
+          <tr>
+            <td>5</td>
+            <td><span class="risk-badge risk-high">HIGH</span></td>
+            <td>Configure RDP to require TLS (SecurityLayer=2) and NLA</td>
+            <td style="font-family:monospace;font-size:11px">
+              Set-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\...\Terminal Services'<br>
+              -Name SecurityLayer -Value 2; -Name UserAuthentication -Value 1
+            </td>
+          </tr>
+          <tr>
+            <td>6</td>
+            <td><span class="risk-badge risk-high">HIGH</span></td>
+            <td>Disable banned TLS cipher suites via PowerShell</td>
+            <td style="font-family:monospace;font-size:11px">
+              Disable-TlsCipherSuite -Name 'TLS_RSA_WITH_AES_128_CBC_SHA'<br>
+              <em>(repeat for each banned suite)</em>
+            </td>
+          </tr>
+          <tr>
+            <td>7</td>
+            <td><span class="risk-badge risk-medium">MEDIUM</span></td>
+            <td>Upgrade to Windows Server 2025 / Windows 11 24H2 for ML-KEM hybrid TLS support</td>
+            <td style="font-size:12px">
+              Build 26100+ required. Apply KB5042099 for ML-KEM hybrid KEX (X25519MLKEM768).
+            </td>
+          </tr>
+          <tr>
+            <td>8</td>
+            <td><span class="risk-badge risk-medium">MEDIUM</span></td>
+            <td>Enable and configure Windows OpenSSH with PQC-safe KEX algorithms</td>
+            <td style="font-family:monospace;font-size:11px">
+              Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0<br>
+              KexAlgorithms mlkem768x25519-sha256,curve25519-sha256
+            </td>
+          </tr>
+          <tr>
+            <td>9</td>
+            <td><span class="risk-badge risk-medium">MEDIUM</span></td>
+            <td>Plan PKI migration: replace RSA certificates with ML-DSA / SLH-DSA</td>
+            <td style="font-size:12px">
+              Coordinate with CA for FIPS 204/205 issuance. Priority: web-facing and VPN certificates.
+            </td>
+          </tr>
+          <tr>
+            <td>10</td>
+            <td><span class="risk-badge risk-low">LOW</span></td>
+            <td>Enable TPM 2.0 and BitLocker with AES-256-XTS for data at rest</td>
+            <td style="font-family:monospace;font-size:11px">
+              Enable-BitLocker -MountPoint C: -EncryptionMethod XtsAes256<br>
+              -TpmProtector
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- CNG Providers -->
+  <div class="card">
+    <div class="card-header windows">&#128249; Windows CNG Cryptographic Providers</div>
+    <div class="card-body">
+      <p class="section-note">Cryptography Next Generation (CNG) providers registered on this system. PQC support requires updated providers for ML-KEM, ML-DSA, and SLH-DSA algorithms.</p>
+      {% if pqc_full_report.inventory.hardware.cng_providers | length > 0 %}
+      <div>
+        {% for provider in pqc_full_report.inventory.hardware.cng_providers %}
+        <span class="algo-pill {% if 'PQC' in provider | upper or 'POST-QUANTUM' in provider | upper or 'ML-KEM' in provider | upper %}quantum-safe{% elif 'RSA' in provider | upper or 'DSA' in provider | upper %}quantum-vulnerable{% else %}cnsa-compliant{% endif %}">
+          {{ provider | replace('Provider Name:', '') | trim }}
+        </span>
+        {% endfor %}
+      </div>
+      {% else %}
+      <p style="color:#999;font-style:italic">Could not enumerate CNG providers</p>
+      {% endif %}
+    </div>
+  </div>
+
+</div>
+
+<footer>
+  <p>Generated by <strong>pqc_compliance_windows</strong> Ansible Role &mdash; {{ pqc_full_report.metadata.generated_at }}</p>
+  <p style="margin-top:6px">
+    References:
+    <a href="https://www.nsa.gov/Press-Room/Press-Releases-Statements/Press-Release-View/Article/4662430/">NSA CNSA 2.0 Advisory</a> |
+    <a href="https://learn.microsoft.com/en-us/windows/security/operating-system-security/data-protection/post-quantum-cryptography">Microsoft PQC</a> |
+    <a href="https://www.redhat.com/en/technologies/linux-platforms/enterprise-linux-10/post-quantum-cryptography">Red Hat PQC</a> |
+    NIST FIPS 203 (ML-KEM) | FIPS 204 (ML-DSA) | FIPS 205 (SLH-DSA)
+  </p>
+  <p style="margin-top:6px;color:#666">Compliance Framework: NSA CNSA 2.0 | December 2026 Cybersecurity Advisory | Windows Schannel Hardening</p>
+</footer>
+
+</body>
+</html>

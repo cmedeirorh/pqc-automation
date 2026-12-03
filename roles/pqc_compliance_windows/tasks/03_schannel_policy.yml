@@ -1,0 +1,102 @@
+---
+# ============================================================
+# Phase 3a: Harden Schannel Protocol Policy
+# Disables weak TLS/SSL protocols via registry
+# ============================================================
+
+- name: Schannel | Disable weak protocols (Server role)
+  ansible.windows.win_regedit:
+    path: "{{ pqc_win_schannel_path }}\\Protocols\\{{ item }}\\Server"
+    name: Enabled
+    data: 0
+    type: dword
+  loop: "{{ pqc_win_disable_protocols }}"
+
+- name: Schannel | Set DisabledByDefault for weak protocols (Server)
+  ansible.windows.win_regedit:
+    path: "{{ pqc_win_schannel_path }}\\Protocols\\{{ item }}\\Server"
+    name: DisabledByDefault
+    data: 1
+    type: dword
+  loop: "{{ pqc_win_disable_protocols }}"
+
+- name: Schannel | Disable weak protocols (Client role)
+  ansible.windows.win_regedit:
+    path: "{{ pqc_win_schannel_path }}\\Protocols\\{{ item }}\\Client"
+    name: Enabled
+    data: 0
+    type: dword
+  loop: "{{ pqc_win_disable_protocols }}"
+
+- name: Schannel | Set DisabledByDefault for weak protocols (Client)
+  ansible.windows.win_regedit:
+    path: "{{ pqc_win_schannel_path }}\\Protocols\\{{ item }}\\Client"
+    name: DisabledByDefault
+    data: 1
+    type: dword
+  loop: "{{ pqc_win_disable_protocols }}"
+
+- name: Schannel | Enable strong protocols (Server)
+  ansible.windows.win_regedit:
+    path: "{{ pqc_win_schannel_path }}\\Protocols\\{{ item }}\\Server"
+    name: Enabled
+    data: 1
+    type: dword
+  loop: "{{ pqc_win_enable_protocols }}"
+
+- name: Schannel | Enable strong protocols (Client)
+  ansible.windows.win_regedit:
+    path: "{{ pqc_win_schannel_path }}\\Protocols\\{{ item }}\\Client"
+    name: Enabled
+    data: 1
+    type: dword
+  loop: "{{ pqc_win_enable_protocols }}"
+
+- name: Schannel | Disable weak ciphers via registry
+  ansible.windows.win_regedit:
+    path: "{{ pqc_win_schannel_path }}\\Ciphers\\{{ item }}"
+    name: Enabled
+    data: 0
+    type: dword
+  loop: "{{ pqc_win_banned_ciphers }}"
+
+- name: Schannel | Disable weak hash algorithms (MD5, SHA-1)
+  ansible.windows.win_regedit:
+    path: "{{ pqc_win_schannel_path }}\\Hashes\\{{ item }}"
+    name: Enabled
+    data: 0
+    type: dword
+  loop: "{{ pqc_win_banned_hashes }}"
+
+- name: Schannel | Enable strong hash algorithms
+  ansible.windows.win_regedit:
+    path: "{{ pqc_win_schannel_path }}\\Hashes\\{{ item }}"
+    name: Enabled
+    data: 0xffffffff
+    type: dword
+  loop:
+    - SHA256
+    - SHA384
+    - SHA512
+
+- name: Schannel | Enforce .NET Framework strong cryptography (64-bit)
+  ansible.windows.win_regedit:
+    path: 'HKLM:\SOFTWARE\Microsoft\.NETFramework\v4.0.30319'
+    name: "{{ item.name }}"
+    data: "{{ item.value }}"
+    type: dword
+  loop:
+    - { name: SchUseStrongCrypto, value: 1 }
+    - { name: SystemDefaultTlsVersions, value: 1 }
+  when: pqc_win_enforce_dotnet_strong_crypto | bool
+
+- name: Schannel | Enforce .NET Framework strong cryptography (32-bit WoW64)
+  ansible.windows.win_regedit:
+    path: 'HKLM:\SOFTWARE\Wow6432Node\Microsoft\.NETFramework\v4.0.30319'
+    name: "{{ item.name }}"
+    data: "{{ item.value }}"
+    type: dword
+  loop:
+    - { name: SchUseStrongCrypto, value: 1 }
+    - { name: SystemDefaultTlsVersions, value: 1 }
+  when: pqc_win_enforce_dotnet_strong_crypto | bool

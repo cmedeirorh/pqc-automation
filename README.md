@@ -92,33 +92,52 @@ pqc-automation/
 │           ├── pqc_webhook_remediation.yml    # EDA: webhook-triggered per-host assessment/remediation
 │           └── pqc_aap_setup_guide.yml        # Reference: AAP job template configuration guide
 ├── inventory/
-│   └── example_inventory.yml       # Sample inventory with RHEL 8/9 and RHEL 10 groups
+│   └── example_inventory.yml       # Sample inventory with RHEL 8/9, RHEL 10, and Windows groups
 ├── playbooks/
-│   ├── pqc_assessment.yml          # Read-only assessment (dry_run, no changes)
-│   ├── pqc_remediation.yml         # Full enforcement with pre-flight checks
+│   ├── pqc_assessment.yml          # Read-only assessment — auto-selects role by OS family
+│   ├── pqc_remediation.yml         # Full enforcement — auto-selects role by OS family
 │   ├── pqc_cbom_generate.yml       # Dedicated CBOM generation with controller fetch
 │   └── pqc_fleet_assessment.yml    # Fleet-wide parallel assessment + aggregated risk summary
 ├── templates/
 │   └── cbom.json.j2                # CycloneDX 1.6 CBOM template (repo-level, used by CBOM playbook)
 └── roles/
-    └── pqc_compliance/
-        ├── defaults/main.yml       # All tunable variables (see Variable Reference below)
-        ├── vars/main.yml           # Internal algorithm maps and CNSA 2.0 OID tables
+    ├── pqc_compliance/             # Linux / RHEL role
+    │   ├── defaults/main.yml       # All tunable variables (see Variable Reference below)
+    │   ├── vars/main.yml           # Internal algorithm maps and CNSA 2.0 OID tables
+    │   ├── meta/main.yml           # Galaxy metadata
+    │   ├── handlers/main.yml       # Service restart handlers
+    │   ├── tasks/
+    │   │   ├── main.yml            # Phase orchestrator
+    │   │   ├── 01_inventory_crypto.yml
+    │   │   ├── 02_assess_risk.yml
+    │   │   ├── 03_crypto_policy.yml
+    │   │   ├── 04_ssh_hardening.yml
+    │   │   ├── 05_tls_openssl.yml
+    │   │   ├── 06_certificate_audit.yml
+    │   │   ├── 07_service_hardening.yml
+    │   │   └── 08_generate_report.yml
+    │   └── templates/
+    │       ├── sshd_pqc_hardening.conf.j2   # SSH drop-in config
+    │       └── pqc_report.html.j2            # HTML compliance report
+    └── pqc_compliance_windows/     # Windows role (Server 2019 / 2022 / 2025)
+        ├── defaults/main.yml       # All pqc_win_* variables: Schannel, cipher suites, RDP, IIS, .NET
+        ├── vars/main.yml           # Immutable vars: risk scoring, build thresholds, registry paths
         ├── meta/main.yml           # Galaxy metadata
-        ├── handlers/main.yml       # Service restart handlers
+        ├── handlers/main.yml       # Service restart handlers (IIS, WinRM, sshd, RDP)
         ├── tasks/
-        │   ├── main.yml            # Phase orchestrator
-        │   ├── 01_inventory_crypto.yml
-        │   ├── 02_assess_risk.yml
-        │   ├── 03_crypto_policy.yml
-        │   ├── 04_ssh_hardening.yml
-        │   ├── 05_tls_openssl.yml
-        │   ├── 06_certificate_audit.yml
-        │   ├── 07_service_hardening.yml
-        │   └── 08_generate_report.yml
+        │   ├── main.yml            # Phase orchestrator with phase-dependency assertion
+        │   ├── 01_cbom_discovery.yml     # PowerShell-based crypto inventory
+        │   ├── 02_assess_risk.yml        # CNSA 2.0 risk scoring
+        │   ├── 03_schannel_policy.yml    # Schannel protocol hardening via registry
+        │   ├── 04_ssh_hardening.yml      # OpenSSH for Windows (if installed)
+        │   ├── 05_tls_cipher_suites.yml  # Disable-TlsCipherSuite / Enable-TlsCipherSuite
+        │   ├── 06_certificate_audit.yml  # Windows Certificate Store audit
+        │   ├── 07_service_hardening.yml  # RDP, IIS, optional FIPS
+        │   ├── 08_generate_report.yml    # JSON + HTML report + CBOM trigger
+        │   └── 09_generate_cbom.yml      # CycloneDX 1.6 CBOM via template + Python validation
         └── templates/
-            ├── sshd_pqc_hardening.conf.j2   # SSH drop-in config
-            └── pqc_report.html.j2            # HTML compliance report
+            ├── cbom.json.j2              # CycloneDX 1.6 CBOM (Windows components)
+            └── pqc_report_windows.html.j2  # HTML compliance report (Windows)
 ```
 
 ---
@@ -132,7 +151,7 @@ git clone <this-repo>
 cd pqc-automation
 ```
 
-Edit `inventory/example_inventory.yml` with your target hosts:
+Edit `inventory/example_inventory.yml` with your target hosts. The file ships with examples for RHEL and Windows groups:
 
 ```yaml
 all:
@@ -144,7 +163,19 @@ all:
       vars:
         ansible_user: ansible
         ansible_become: true
+    windows_servers:
+      hosts:
+        win-server-01:
+          ansible_host: 192.168.1.30
+      vars:
+        ansible_user: Administrator
+        ansible_password: "{{ vault_win_admin_password }}"
+        ansible_connection: winrm
+        ansible_winrm_transport: ntlm
+        ansible_port: 5985
 ```
+
+> **Windows prerequisite:** WinRM must be enabled on Windows targets (`winrm quickconfig`). Encrypt the `ansible_password` with `ansible-vault`. The role does **not** require `become` on Windows — Ansible connects as the specified user over WinRM.
 
 ### 2. Run the assessment (read-only, no changes)
 
@@ -152,19 +183,27 @@ all:
 ansible-playbook playbooks/pqc_assessment.yml
 ```
 
-`ansible.cfg` sets the default inventory to `inventory/example_inventory.yml` and `roles_path` to `roles/`, so no `-i` flag is needed when running from the repo root. This runs all four phases but **makes zero changes** to the target hosts (`pqc_mode: dry_run`). Reports are written to `/var/log/pqc_compliance/` on each target host.
+`ansible.cfg` sets the default inventory to `inventory/example_inventory.yml` and `roles_path` to `roles/`, so no `-i` flag is needed when running from the repo root. The playbook **automatically selects the correct role** based on `ansible_os_family` gathered from each host — `pqc_compliance` for Linux/RHEL and `pqc_compliance_windows` for Windows. This runs all phases but **makes zero changes** (`pqc_mode: dry_run`).
+
+- **Linux reports**: written to `/var/log/pqc_compliance/` on each target host
+- **Windows reports**: written to `C:\ProgramData\pqc_compliance\` on each target host
 
 ### 3. Review the report
 
-Copy the HTML report from the target host and open it in a browser:
-
+**Linux:**
 ```bash
 scp ansible@my-server-01:/var/log/pqc_compliance/pqc_report_my-server-01_$(date +%Y-%m-%d).html .
 open pqc_report_my-server-01_*.html
 ```
 
-Or read the JSON report directly:
+**Windows** (copy report to controller):
+```bash
+ansible windows_servers -m fetch -a \
+  "src=C:\\ProgramData\\pqc_compliance\\pqc_report_win-server-01_$(date +%Y-%m-%d).html dest=./reports/ flat=yes"
+open reports/pqc_report_win-server-01_*.html
+```
 
+Or read the JSON report directly (Linux):
 ```bash
 ssh ansible@my-server-01 cat /var/log/pqc_compliance/pqc_report_my-server-01_$(date +%Y-%m-%d).json | python3 -m json.tool | less
 ```
@@ -174,16 +213,16 @@ ssh ansible@my-server-01 cat /var/log/pqc_compliance/pqc_report_my-server-01_$(d
 After reviewing the report and deciding to enforce changes:
 
 ```bash
-ansible-playbook playbooks/pqc_remediation.yml \
-  -i inventory/example_inventory.yml
+ansible-playbook playbooks/pqc_remediation.yml
 ```
 
-The remediation playbook includes:
-- Pre-flight assertion that the target is RHEL 8+ 
-- A rollback timestamp fact for reference
-- Post-task guidance on rollback if SSH connectivity is lost
+The remediation playbook includes OS-specific pre-flight checks:
+- **Linux**: asserts RHEL 8+, creates rollback timestamp, applies crypto-policies + SSH hardening
+- **Windows**: asserts Windows Server 2019+, hardens Schannel registry, cipher suites, RDP, IIS; post-task notes that **a reboot may be required** for Schannel protocol changes to take full effect
 
-> **SSH warning:** The SSH hardening task writes a drop-in config to `/etc/ssh/sshd_config.d/90-pqc-hardening.conf` and reloads `sshd`. If you are connecting with a key type that gets restricted (e.g., RSA-1024), ensure you have an Ed25519 key or RSA-3072+ key in `authorized_keys` before running enforce mode.
+> **SSH warning (Linux):** The SSH hardening task writes a drop-in config to `/etc/ssh/sshd_config.d/90-pqc-hardening.conf` and reloads `sshd`. If you are connecting with a key type that gets restricted (e.g., RSA-1024), ensure you have an Ed25519 key or RSA-3072+ key in `authorized_keys` before running enforce mode.
+
+> **WinRM warning (Windows):** `pqc_win_harden_winrm` defaults to `false` to prevent Ansible losing its own connection. Only set it `true` if you have an alternative management channel available.
 
 ---
 
@@ -353,6 +392,78 @@ diffie-hellman-group16-sha512   # classical last resort (DH group 16)
 - Use `pqc_target_crypto_policy: CNSA` for full CNSA 2.0 enforcement
 - The role automatically installs `oqs-provider` for ML-KEM, ML-DSA, and SLH-DSA support in OpenSSL
 - SSH supports `mlkem768x25519-sha256` natively via OpenSSH 9.6+
+
+---
+
+## Windows role (`pqc_compliance_windows`)
+
+The `pqc_compliance_windows` role targets Windows Server 2019, 2022, and 2025. It follows the same three-phase model as the Linux role and produces identical report formats (JSON, HTML, CycloneDX 1.6 CBOM).
+
+### OS-aware playbook dispatch
+
+Both `pqc_assessment.yml` and `pqc_remediation.yml` automatically run the correct role:
+
+```
+ansible_os_family == "RedHat" / "Debian" / "Suse"  →  pqc_compliance       (Linux role, become: true)
+ansible_os_family == "Windows"                       →  pqc_compliance_windows  (Windows role, no become)
+```
+
+A mixed inventory (Linux + Windows) can be targeted in a single playbook run.
+
+### Windows version notes
+
+| Windows version | TLS 1.3 | ML-KEM hybrid TLS | Build |
+|---|---|---|---|
+| Server 2019 / Win 10 1809 | Yes (via KB update) | No | 17763 |
+| Server 2022 / Win 11 | Yes (native) | No | 20348 |
+| Server 2025 / Win 11 24H2 | Yes | Yes (ML-KEM-768) | 26100+ |
+
+The role detects the Windows build number and sets `pqc_inventory.pqc_hybrid_supported` accordingly. PQC hybrid cipher suite checks are only raised as findings on builds ≥ 26100.
+
+### What the Windows role hardens
+
+| Area | Mechanism | CNSA 2.0 target |
+|---|---|---|
+| TLS protocol versions | Schannel registry (`win_regedit`) | TLS 1.2 + 1.3 only; SSL 2/3, TLS 1.0/1.1 disabled |
+| Cipher suites | `Disable-TlsCipherSuite` + registry ordering | AES-256-GCM, ChaCha20; remove RC4, DES, 3DES, NULL |
+| Hash algorithms | Schannel registry | SHA-256/384/512 enabled; MD5, SHA-1 disabled |
+| .NET strong crypto | Registry (`SchUseStrongCrypto=1`) | Forces .NET apps to use TLS 1.2+ and strong ciphers |
+| RDP | Group Policy registry keys | SecurityLayer=2 (TLS), MinEncryptionLevel=3, NLA required |
+| IIS | WebAdministration module | sslFlags enforced; relies on Schannel for cipher selection |
+| OpenSSH (Windows) | sshd_config drop-in | Same PQC KEX/cipher list as Linux role |
+| Certificates | PowerShell `Get-ChildItem Cert:\` | Audits My, Root, CA, WebHosting stores for weak keys and expiry |
+
+### Key Windows variables
+
+| Variable | Default | Description |
+|---|---|---|
+| `pqc_win_report_dir` | `C:\ProgramData\pqc_compliance` | Report output directory |
+| `pqc_win_disable_protocols` | SSL 2.0, SSL 3.0, TLS 1.0, TLS 1.1 | Protocols to disable in Schannel |
+| `pqc_win_enable_protocols` | TLS 1.2, TLS 1.3 | Protocols to explicitly enable |
+| `pqc_win_allowed_cipher_suites` | TLS_AES_256_GCM_SHA384, ... | CNSA 2.0 allow-list |
+| `pqc_win_banned_cipher_suites` | RC4, DES, NULL, 3DES variants | Suites to disable via PowerShell cmdlets |
+| `pqc_win_banned_ciphers` | RC4, DES, NULL, Triple DES 168, ... | Schannel cipher registry entries to set Enabled=0 |
+| `pqc_win_banned_hashes` | MD5, SHA | Schannel hash registry entries to set Enabled=0 |
+| `pqc_win_min_rsa_bits` | 3072 | Minimum RSA key size flagged in cert audit |
+| `pqc_win_harden_rdp` | true | Apply RDP TLS security settings |
+| `pqc_win_harden_iis` | true | Apply IIS sslFlags hardening |
+| `pqc_win_harden_ssh` | true | Write PQC sshd_config if OpenSSH is installed |
+| `pqc_win_harden_winrm` | **false** | Do not harden WinRM — Ansible uses it to connect |
+| `pqc_win_enforce_dotnet_strong_crypto` | true | Set `SchUseStrongCrypto=1` in .NET registry |
+
+### Windows report output
+
+- `C:\ProgramData\pqc_compliance\cbom_discovery_<hostname>.json` — raw CBOM discovery data
+- `C:\ProgramData\pqc_compliance\pqc_report_<hostname>_<date>.json` — full assessment report
+- `C:\ProgramData\pqc_compliance\pqc_report_<hostname>_<date>.html` — HTML report with:
+  - Windows build badge and PQC hybrid support indicator
+  - Schannel protocol table (per-protocol enable/disable status)
+  - Active TLS cipher suite table with CNSA 2.0 compliance badges
+  - Windows Certificate Store audit (all stores, weak key / expiry alerts)
+  - RDP and TPM/BitLocker panels
+  - Risk findings and CNSA 2.0 checklist
+  - Remediation action table with copy-paste PowerShell commands
+- `C:\ProgramData\pqc_compliance\cbom_<hostname>_<date>.json` — CycloneDX 1.6 CBOM
 
 ---
 

@@ -1,0 +1,82 @@
+---
+# ============================================================
+# Phase 4: Generate PQC Compliance Report (Windows)
+# ============================================================
+
+- name: Report | Compile full assessment data
+  ansible.builtin.set_fact:
+    pqc_full_report:
+      metadata:
+        generated_at: "{{ ansible_date_time.iso8601 }}"
+        generated_by: "pqc_compliance_windows Ansible Role"
+        host: "{{ ansible_fqdn }}"
+        ip_address: "{{ ansible_ip_addresses | first | default('unknown') }}"
+        role_mode: "{{ pqc_mode }}"
+        os_platform: "Windows"
+        compliance_frameworks:
+          - "NSA CNSA 2.0"
+          - "NSA CSA December 2026"
+          - "NIST FIPS 203 (ML-KEM)"
+          - "NIST FIPS 204 (ML-DSA)"
+          - "NIST FIPS 205 (SLH-DSA)"
+      executive_summary:
+        overall_risk_level: "{{ pqc_overall_risk_level | default('unknown') }}"
+        overall_risk_score: "{{ pqc_overall_risk_score | default(0) }}"
+        total_findings: "{{ pqc_risk_findings | default([]) | length }}"
+        critical_findings: "{{ pqc_risk_findings | default([]) | selectattr('risk', 'equalto', 'critical') | list | length }}"
+        high_findings: "{{ pqc_risk_findings | default([]) | selectattr('risk', 'equalto', 'high') | list | length }}"
+        medium_findings: "{{ pqc_risk_findings | default([]) | selectattr('risk', 'equalto', 'medium') | list | length }}"
+        low_findings: "{{ pqc_risk_findings | default([]) | selectattr('risk', 'equalto', 'low') | list | length }}"
+        win_build: "{{ pqc_inventory.win_build | default('unknown') }}"
+        pqc_hybrid_supported: "{{ pqc_inventory.pqc_hybrid_supported | default(false) }}"
+        tls_cipher_count: "{{ pqc_inventory.tls.active_cipher_suites | default([]) | length }}"
+        cert_count: "{{ pqc_win_cert_data | default([]) | length }}"
+        vulnerable_certs: "{{ pqc_vulnerable_certs | default([]) | length }}"
+        expiring_certs: "{{ pqc_expiring_certs | default([]) | length }}"
+      inventory: "{{ pqc_inventory | default({}) }}"
+      risk_findings: "{{ pqc_risk_findings | default([]) }}"
+      certificates: "{{ pqc_win_cert_data | default([]) }}"
+      cnsa2_compliance_checklist:
+        - item: "TLS 1.0 and 1.1 disabled in Schannel"
+          status: "{{ 'FAIL' if pqc_risk_findings | selectattr('category', 'equalto', 'schannel_protocols') | list | length > 0 else 'PASS' }}"
+        - item: "SSL 2.0 and SSL 3.0 disabled"
+          status: "{{ 'FAIL' if pqc_risk_findings | selectattr('finding', 'search', 'SSL') | list | length > 0 else 'PASS' }}"
+        - item: "RC4, DES, 3DES, NULL ciphers disabled"
+          status: "{{ 'FAIL' if pqc_risk_findings | selectattr('category', 'equalto', 'schannel_ciphers') | list | length > 0 else 'PASS' }}"
+        - item: "SHA-1 and MD5 disabled in Schannel"
+          status: "{{ 'FAIL' if pqc_risk_findings | selectattr('category', 'equalto', 'schannel_hashes') | list | length > 0 else 'PASS' }}"
+        - item: ".NET strong crypto enforced"
+          status: "{{ 'FAIL' if pqc_risk_findings | selectattr('category', 'equalto', 'dotnet_crypto') | list | length > 0 else 'PASS' }}"
+        - item: "TLS 1.3 cipher suites active"
+          status: "{{ 'FAIL' if pqc_risk_findings | selectattr('category', 'equalto', 'tls_version') | list | length > 0 else 'PASS' }}"
+        - item: "RDP requires TLS (SecurityLayer=2 + NLA)"
+          status: "{{ 'FAIL' if pqc_risk_findings | selectattr('category', 'equalto', 'rdp_security') | list | length > 0 else 'PASS' }}"
+        - item: "TPM 2.0 present and enabled"
+          status: "{{ 'FAIL' if pqc_risk_findings | selectattr('category', 'equalto', 'hardware') | list | length > 0 else 'PASS' }}"
+        - item: "PQC hybrid cipher suites active (Server 2025+)"
+          status: "{{ 'N/A' if pqc_inventory.win_build | default(0) | int < pqc_win_pqc_hybrid_min_build else ('FAIL' if pqc_risk_findings | selectattr('category', 'equalto', 'pqc_support') | list | length > 0 else 'PASS') }}"
+
+- name: Report | Write JSON report
+  ansible.windows.win_copy:
+    content: "{{ pqc_full_report | to_nice_json }}"
+    dest: "{{ pqc_win_report_dir }}\\pqc_report_{{ ansible_hostname }}_{{ ansible_date_time.date }}.json"
+  when: "'json' in pqc_report_formats"
+
+- name: Report | Write HTML report
+  ansible.windows.win_template:
+    src: pqc_report_windows.html.j2
+    dest: "{{ pqc_win_report_dir }}\\pqc_report_{{ ansible_hostname }}_{{ ansible_date_time.date }}.html"
+  when: "'html' in pqc_report_formats"
+
+- name: Report | Generate CBOM (CycloneDX 1.6)
+  ansible.builtin.include_tasks: 09_generate_cbom.yml
+  when: pqc_cbom_enabled | default(false) | bool
+
+- name: Report | Print report location
+  ansible.builtin.debug:
+    msg:
+      - "PQC Compliance reports written to {{ pqc_win_report_dir }}"
+      - "JSON: pqc_report_{{ ansible_hostname }}_{{ ansible_date_time.date }}.json"
+      - "HTML: pqc_report_{{ ansible_hostname }}_{{ ansible_date_time.date }}.html"
+      - "Risk Level: {{ pqc_overall_risk_level | default('unknown') | upper }}"
+      - "Score: {{ pqc_overall_risk_score | default(0) }}"

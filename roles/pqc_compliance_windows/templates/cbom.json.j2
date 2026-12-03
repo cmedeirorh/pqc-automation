@@ -1,0 +1,223 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.6",
+  "serialNumber": "urn:uuid:pqc-win-{{ ansible_hostname }}-{{ ansible_date_time.epoch }}",
+  "version": 1,
+  "metadata": {
+    "timestamp": "{{ ansible_date_time.iso8601 }}",
+    "tools": [
+      {
+        "type": "application",
+        "name": "pqc_compliance_windows",
+        "version": "1.0.0",
+        "description": "Red Hat Ansible PQC Compliance Role for Windows",
+        "externalReferences": [
+          {
+            "type": "documentation",
+            "url": "https://www.redhat.com/en/technologies/linux-platforms/enterprise-linux-10/post-quantum-cryptography"
+          }
+        ]
+      }
+    ],
+    "component": {
+      "type": "device",
+      "bom-ref": "device-{{ ansible_hostname }}",
+      "name": "{{ ansible_fqdn }}",
+      "description": "{{ pqc_inventory.os.distribution }} {{ pqc_inventory.os.version }} build {{ pqc_inventory.win_build }} on {{ pqc_inventory.os.architecture }}",
+      "properties": [
+        { "name": "os:platform", "value": "Windows" },
+        { "name": "os:build", "value": "{{ pqc_inventory.win_build }}" },
+        { "name": "os:fqdn", "value": "{{ pqc_inventory.host }}" },
+        { "name": "os:architecture", "value": "{{ pqc_inventory.os.architecture }}" },
+        { "name": "pqc:hybrid_supported", "value": "{{ pqc_inventory.pqc_hybrid_supported | string }}" },
+        { "name": "pqc:overall_risk_level", "value": "{{ pqc_overall_risk_level | default('unknown') }}" },
+        { "name": "pqc:overall_risk_score", "value": "{{ pqc_overall_risk_score | default(0) | string }}" }
+      ]
+    },
+    "manufacture": {
+      "name": "Red Hat, Inc."
+    },
+    "licenses": [
+      { "license": { "id": "Apache-2.0" } }
+    ]
+  },
+  "components": [
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto-schannel-{{ ansible_hostname }}",
+      "name": "Windows Schannel",
+      "version": "{{ pqc_inventory.win_build }}",
+      "cryptoProperties": {
+        "assetType": "library",
+        "algorithmProperties": {
+          "primitive": "pke",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "windows"
+        }
+      },
+      "properties": [
+        { "name": "schannel:tls10_disabled", "value": "{{ (pqc_inventory.schannel.protocols | join('\n') | regex_search('TLS 1.0.Server.Enabled=0')) is not none | string }}" },
+        { "name": "schannel:tls11_disabled", "value": "{{ (pqc_inventory.schannel.protocols | join('\n') | regex_search('TLS 1.1.Server.Enabled=0')) is not none | string }}" },
+        { "name": "schannel:tls12_enabled", "value": "{{ (pqc_inventory.schannel.protocols | join('\n') | regex_search('TLS 1.2.Server.Enabled=1')) is not none | string }}" },
+        { "name": "schannel:tls13_enabled", "value": "{{ (pqc_inventory.schannel.protocols | join('\n') | regex_search('TLS 1.3.Server.Enabled=1')) is not none | string }}" },
+        { "name": "schannel:active_cipher_count", "value": "{{ pqc_inventory.tls.active_cipher_suites | length | string }}" }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto-dotnet-{{ ansible_hostname }}",
+      "name": ".NET Framework Cryptography",
+      "cryptoProperties": {
+        "assetType": "library",
+        "algorithmProperties": {
+          "primitive": "pke",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "windows"
+        }
+      },
+      "properties": [
+        { "name": "dotnet:strong_crypto_enforced", "value": "{{ (pqc_inventory.dotnet.crypto_settings | join('\n') | regex_search('SchUseStrongCrypto=1')) is not none | string }}" }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto-tpm-{{ ansible_hostname }}",
+      "name": "Trusted Platform Module (TPM)",
+      "cryptoProperties": {
+        "assetType": "hardware",
+        "algorithmProperties": {
+          "primitive": "hash",
+          "executionEnvironment": "hardware",
+          "implementationPlatform": "windows"
+        }
+      },
+      "properties": [
+        { "name": "tpm:status", "value": "{{ pqc_inventory.hardware.tpm | replace('\"', '\\\"') }}" },
+        { "name": "tpm:present", "value": "{{ ('TPM_Present:True' in pqc_inventory.hardware.tpm) | string }}" }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "protocol-tls-schannel-{{ ansible_hostname }}",
+      "name": "Windows TLS Configuration (Schannel)",
+      "cryptoProperties": {
+        "assetType": "protocol",
+        "protocolProperties": {
+          "type": "tls",
+          "version": "1.3"
+        }
+      },
+      "properties": [
+        { "name": "tls:cipher_count", "value": "{{ pqc_inventory.tls.active_cipher_suites | length | string }}" },
+        { "name": "pqc:tls13_active", "value": "{{ (pqc_inventory.tls.active_cipher_suites | join('\n') | regex_search('TLS_AES_')) is not none | string }}" },
+        { "name": "pqc:pqc_hybrid_supported", "value": "{{ pqc_inventory.pqc_hybrid_supported | string }}" }
+      ]
+    }
+    {% if pqc_inventory.ssh.installed %}
+    ,{
+      "type": "cryptographic-asset",
+      "bom-ref": "protocol-ssh-windows-{{ ansible_hostname }}",
+      "name": "Windows OpenSSH Server",
+      "cryptoProperties": {
+        "assetType": "protocol",
+        "protocolProperties": {
+          "type": "ssh",
+          "version": "2.0"
+        }
+      },
+      "properties": [
+        {% for line in pqc_inventory.ssh.raw %}
+        {% if line.startswith('CONFIG:') %}
+        { "name": "sshd:{{ line[7:].split(' ')[0] }}", "value": "{{ line[7:].split(' ')[1:] | join(' ') | replace('\"', '\\\"') }}" },
+        {% endif %}
+        {% endfor %}
+        { "name": "openssh:installed", "value": "true" }
+      ]
+    }
+    {% endif %}
+    {% for cert in pqc_win_cert_data | default([]) %}
+    ,{
+      "type": "cryptographic-asset",
+      "bom-ref": "cert-win-{{ loop.index }}-{{ ansible_hostname }}",
+      "name": "Windows Certificate: {{ cert.Subject | truncate(60) | replace('\"', '\\\"') }}",
+      "cryptoProperties": {
+        "assetType": "certificate",
+        "certificateProperties": {
+          "subjectName": "{{ cert.Subject | replace('\"', '\\\"') }}",
+          "issuerName": "{{ cert.Subject | replace('\"', '\\\"') }}",
+          "notValidAfter": "{{ cert.Expiry }}",
+          "certificateFormat": "X.509",
+          "certificateExtension": "Windows Certificate Store"
+        },
+        "algorithmProperties": {
+          "primitive": "{% if 'RSA' in cert.Algorithm %}pke{% elif 'ECDSA' in cert.Algorithm or 'ECC' in cert.Algorithm %}signature{% else %}unknown{% endif %}",
+          "executionEnvironment": "software-plain-ram",
+          "implementationPlatform": "windows"
+        }
+      },
+      "properties": [
+        { "name": "cert:store", "value": "{{ cert.Store }}" },
+        { "name": "cert:thumbprint", "value": "{{ cert.Thumbprint }}" },
+        { "name": "cert:algorithm", "value": "{{ cert.Algorithm }}" },
+        { "name": "cert:key_size", "value": "{{ cert.KeySize | string }}" },
+        { "name": "cert:expiry", "value": "{{ cert.Expiry }}" },
+        { "name": "cert:days_left", "value": "{{ cert.DaysLeft | string }}" },
+        { "name": "pqc:quantum_vulnerable", "value": "{{ cert.Vulnerable | string }}" },
+        { "name": "pqc:weak_key", "value": "{{ cert.WeakKey | string }}" },
+        { "name": "pqc:expired", "value": "{{ cert.Expired | string }}" }
+      ]
+    }
+    {% endfor %}
+  ],
+  "vulnerabilities": [
+    {% set ns = namespace(first=true) %}
+    {% for finding in pqc_risk_findings | default([]) %}
+    {% if finding.risk in ['critical', 'high'] %}
+    {% if not ns.first %},{% endif %}
+    {% set ns.first = false %}
+    {
+      "bom-ref": "vuln-win-{{ loop.index }}-{{ ansible_hostname }}",
+      "id": "CNSA-2.0-WIN-{{ finding.category | upper }}-{{ loop.index }}",
+      "source": {
+        "name": "NSA CNSA 2.0 / December 2026 Advisory",
+        "url": "https://www.nsa.gov/Press-Room/Press-Releases-Statements/Press-Release-View/Article/4662430/"
+      },
+      "ratings": [
+        {
+          "source": { "name": "PQC Risk Scorer" },
+          "severity": "{{ finding.risk }}",
+          "method": "other",
+          "score": {{ 10 if finding.risk == 'critical' else 7 }}
+        }
+      ],
+      "description": "{{ finding.finding | replace('\"', '\\\"') }}",
+      "detail": "{{ finding.cnsa_note | replace('\"', '\\\"') }}",
+      "recommendation": "{{ finding.remediation | replace('\"', '\\\"') }}",
+      "properties": [
+        { "name": "pqc:category", "value": "{{ finding.category }}" },
+        { "name": "pqc:platform", "value": "windows" },
+        { "name": "pqc:current_value", "value": "{{ finding.current_value | default('') | replace('\"', '\\\"') | truncate(200) }}" },
+        { "name": "pqc:target_value", "value": "{{ finding.target_value | default('') | replace('\"', '\\\"') }}" }
+      ]
+    }
+    {% endif %}
+    {% endfor %}
+  ],
+  "externalReferences": [
+    {
+      "type": "documentation",
+      "url": "https://media.defense.gov/2026/Dec/01/2004039413/-1/-1/0/CSA_Immediate_Actions_Push_Toward_PQC.PDF",
+      "comment": "NSA CSA: Immediate Actions to Push Toward Post-Quantum Cryptography (December 2026)"
+    },
+    {
+      "type": "documentation",
+      "url": "https://learn.microsoft.com/en-us/windows/security/threat-protection/windows-security-configuration-framework/windows-security-baselines",
+      "comment": "Microsoft Windows Security Baselines"
+    },
+    {
+      "type": "documentation",
+      "url": "https://www.redhat.com/en/technologies/linux-platforms/enterprise-linux-10/post-quantum-cryptography",
+      "comment": "Red Hat Post-Quantum Cryptography"
+    }
+  ]
+}

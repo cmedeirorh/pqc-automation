@@ -1,16 +1,19 @@
 ---
-- name: PQC Compliance Remediation (Enforce Mode)
+# PQC Compliance Remediation (Enforce Mode)
+# Automatically selects the correct role based on OS family
+
+- name: PQC Compliance Remediation — Linux / RHEL hosts
   hosts: "{{ target_hosts | default('all') }}"
   become: true
   gather_facts: true
 
   vars:
     pqc_mode: enforce
-    pqc_run_inventory: true       # Phase 1: CBOM Discovery
+    pqc_run_inventory: true
     pqc_run_assessment: true
     pqc_run_remediation: true
     pqc_run_report: true
-    pqc_cbom_enabled: true        # Generate updated CBOM post-remediation
+    pqc_cbom_enabled: true
     pqc_ssh_regenerate_weak_host_keys: true
     pqc_target_crypto_policy: FUTURE
 
@@ -20,21 +23,67 @@
         that:
           - ansible_os_family == "RedHat"
           - ansible_distribution_major_version | int >= 8
-        fail_msg: "This playbook requires RHEL 8, 9, or 10"
+        fail_msg: "This play targets RHEL only - skipping non-RHEL host"
         success_msg: "Target OS verified: {{ ansible_distribution }} {{ ansible_distribution_version }}"
+      when: ansible_os_family == "RedHat"
 
     - name: Create rollback checkpoint timestamp
       ansible.builtin.set_fact:
         pqc_rollback_timestamp: "{{ ansible_date_time.epoch }}"
+      when: ansible_os_family in ['RedHat', 'Debian', 'Suse']
 
-  roles:
-    - pqc_compliance
+  tasks:
+    - name: Run PQC Remediation for Linux/RHEL
+      ansible.builtin.include_role:
+        name: pqc_compliance
+      when: ansible_os_family in ['RedHat', 'Debian', 'Suse', 'Alpine']
 
   post_tasks:
-    - name: Display remediation complete message
+    - name: Display RHEL remediation complete message
       ansible.builtin.debug:
         msg:
           - "PQC remediation complete on {{ ansible_fqdn }}"
           - "Review reports in /var/log/pqc_compliance/"
-          - "If SSH connectivity is lost, check {{ pqc_ssh_config_path }}"
           - "To rollback: update-crypto-policies --set DEFAULT"
+      when: ansible_os_family in ['RedHat', 'Debian', 'Suse']
+
+- name: PQC Compliance Remediation — Windows hosts
+  hosts: "{{ target_hosts | default('all') }}"
+  gather_facts: true
+
+  vars:
+    pqc_mode: enforce
+    pqc_run_inventory: true
+    pqc_run_assessment: true
+    pqc_run_remediation: true
+    pqc_run_report: true
+    pqc_cbom_enabled: true
+    pqc_win_harden_rdp: true
+    pqc_win_harden_iis: true
+    pqc_win_harden_ssh: true
+
+  pre_tasks:
+    - name: Verify target is Windows Server 2019 or later
+      ansible.builtin.assert:
+        that:
+          - ansible_os_family == "Windows"
+          - ansible_distribution_major_version | int >= 10
+        fail_msg: "This play targets Windows only - skipping non-Windows host"
+        success_msg: "Target OS verified: {{ ansible_distribution }} {{ ansible_distribution_version }}"
+      when: ansible_os_family == "Windows"
+
+  tasks:
+    - name: Run PQC Remediation for Windows
+      ansible.builtin.include_role:
+        name: pqc_compliance_windows
+      when: ansible_os_family == 'Windows'
+
+  post_tasks:
+    - name: Display Windows remediation complete message
+      ansible.builtin.debug:
+        msg:
+          - "PQC remediation complete on {{ ansible_fqdn }}"
+          - "Review reports in {{ pqc_win_report_dir }}"
+          - "A reboot may be required for Schannel registry changes to take full effect"
+          - "To rollback Schannel: use System Restore or manually revert registry keys"
+      when: ansible_os_family == 'Windows'

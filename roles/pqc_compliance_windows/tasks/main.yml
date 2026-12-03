@@ -1,0 +1,58 @@
+---
+- name: Gather Windows facts
+  ansible.builtin.gather_facts:
+  when: not ansible_facts
+
+- name: Validate phase dependencies
+  ansible.builtin.assert:
+    that:
+      - not (pqc_run_assessment | bool and not pqc_run_inventory | bool)
+    fail_msg: >
+      pqc_run_assessment requires pqc_run_inventory to also be true.
+      Assessment depends on CBOM discovery data collected in Phase 1.
+    success_msg: "Phase dependency check passed"
+
+- name: Ensure report directory exists
+  ansible.windows.win_file:
+    path: "{{ pqc_win_report_dir }}"
+    state: directory
+  when: pqc_run_report | bool
+
+- name: Phase 1 - CBOM Discovery: Catalog cryptographic dependencies
+  ansible.builtin.include_tasks: 01_cbom_discovery.yml
+  when: pqc_run_inventory | bool
+
+- name: Phase 2 - Assess risk
+  ansible.builtin.include_tasks: 02_assess_risk.yml
+  when: pqc_run_assessment | bool
+
+- name: Phase 3a - Harden Schannel protocol policy
+  ansible.builtin.include_tasks: 03_schannel_policy.yml
+  when:
+    - pqc_run_remediation | bool
+    - pqc_mode == "enforce"
+
+- name: Phase 3b - Harden TLS cipher suites
+  ansible.builtin.include_tasks: 05_tls_cipher_suites.yml
+  when:
+    - pqc_run_remediation | bool
+    - pqc_mode == "enforce"
+
+- name: Phase 3c - Harden SSH (if OpenSSH installed)
+  ansible.builtin.include_tasks: 04_ssh_hardening.yml
+  when:
+    - pqc_run_remediation | bool
+    - pqc_win_harden_ssh | bool
+
+- name: Phase 3d - Audit certificates
+  ansible.builtin.include_tasks: 06_certificate_audit.yml
+
+- name: Phase 3e - Harden services
+  ansible.builtin.include_tasks: 07_service_hardening.yml
+  when:
+    - pqc_run_remediation | bool
+    - pqc_mode == "enforce"
+
+- name: Phase 4 - Generate compliance report
+  ansible.builtin.include_tasks: 08_generate_report.yml
+  when: pqc_run_report | bool

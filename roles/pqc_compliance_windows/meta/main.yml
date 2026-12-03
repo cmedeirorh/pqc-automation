@@ -1,0 +1,22 @@
+galaxy_info:
+  role_name: pqc_compliance_windows
+  author: Red Hat
+  description: >
+    Implements Post-Quantum Cryptography (PQC) compliance for Windows systems
+    per NSA CNSA 2.0 and the December 2026 "Immediate Actions Toward PQC" advisory.
+  license: Apache-2.0
+  min_ansible_version: "2.15"
+  platforms:
+    - name: Windows
+      versions:
+        - "2019"
+        - "2022"
+        - "2025"
+  galaxy_tags:
+    - security
+    - cryptography
+    - pqc
+    - cnsa
+    - windows
+    - compliance
+dependencies: []

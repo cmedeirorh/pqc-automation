@@ -1,0 +1,280 @@
+---
+# ============================================================
+# Phase 1: CBOM Discovery — Catalog Cryptographic Dependencies (Windows)
+# Generates the raw data for the Cryptographic Bill of Materials (CBOM)
+# NSA Advisory: "Catalog all quantum-vulnerable public-key
+# algorithms, digital signatures, and firmware validation mechanisms"
+# ============================================================
+
+- name: CBOM Discovery | Get Windows OS and version facts
+  ansible.builtin.set_fact:
+    pqc_os_info:
+      distribution: "{{ ansible_distribution }}"
+      version: "{{ ansible_distribution_version }}"
+      major_version: "{{ ansible_distribution_major_version }}"
+      kernel: "{{ ansible_kernel }}"
+      architecture: "{{ ansible_architecture }}"
+      fqdn: "{{ ansible_fqdn }}"
+      os_build: "{{ ansible_os_installation_type | default('unknown') }}"
+
+- name: CBOM Discovery | Get Windows build number
+  ansible.windows.win_shell: |
+    (Get-WmiObject -Class Win32_OperatingSystem).BuildNumber
+  register: pqc_win_build_raw
+  changed_when: false
+
+- name: CBOM Discovery | Get Schannel TLS protocol status
+  ansible.windows.win_shell: |
+    $schannelBase = 'HKLM:\SYSTEM\CurrentControlSet\Control\SecurityProviders\SCHANNEL\Protocols'
+    $protocols = @('SSL 2.0', 'SSL 3.0', 'TLS 1.0', 'TLS 1.1', 'TLS 1.2', 'TLS 1.3')
+    $results = @()
+    foreach ($proto in $protocols) {
+      foreach ($role in @('Server', 'Client')) {
+        $path = "$schannelBase\$proto\$role"
+        $enabled = $null
+        $disabledByDefault = $null
+        if (Test-Path $path) {
+          $enabled = (Get-ItemProperty -Path $path -Name 'Enabled' -ErrorAction SilentlyContinue).Enabled
+          $disabledByDefault = (Get-ItemProperty -Path $path -Name 'DisabledByDefault' -ErrorAction SilentlyContinue).DisabledByDefault
+        }
+        $results += "$proto|$role|Enabled=$enabled|DisabledByDefault=$disabledByDefault"
+      }
+    }
+    $results -join "`n"
+  register: pqc_win_protocols_raw
+  changed_when: false
+
+- name: CBOM Discovery | Get active TLS cipher suites
+  ansible.windows.win_shell: |
+    Get-TlsCipherSuite | Select-Object -ExpandProperty Name
+  register: pqc_win_cipher_suites_raw
+  changed_when: false
+  failed_when: false
+
+- name: CBOM Discovery | Get TLS ECC curves
+  ansible.windows.win_shell: |
+    Get-TlsEccCurve | Select-Object -ExpandProperty Name
+  register: pqc_win_ecc_curves_raw
+  changed_when: false
+  failed_when: false
+
+- name: CBOM Discovery | Get Schannel cipher registry settings
+  ansible.windows.win_shell: |
+    $cipherBase = 'HKLM:\SYSTEM\CurrentControlSet\Control\SecurityProviders\SCHANNEL\Ciphers'
+    $results = @()
+    if (Test-Path $cipherBase) {
+      Get-ChildItem -Path $cipherBase | ForEach-Object {
+        $name = $_.PSChildName
+        $enabled = (Get-ItemProperty -Path $_.PSPath -Name 'Enabled' -ErrorAction SilentlyContinue).Enabled
+        $results += "$name|Enabled=$enabled"
+      }
+    }
+    if ($results.Count -eq 0) { 'No explicit cipher registry entries (using system defaults)' }
+    else { $results -join "`n" }
+  register: pqc_win_cipher_registry_raw
+  changed_when: false
+
+- name: CBOM Discovery | Get Schannel hash algorithm settings
+  ansible.windows.win_shell: |
+    $hashBase = 'HKLM:\SYSTEM\CurrentControlSet\Control\SecurityProviders\SCHANNEL\Hashes'
+    $results = @()
+    if (Test-Path $hashBase) {
+      Get-ChildItem -Path $hashBase | ForEach-Object {
+        $name = $_.PSChildName
+        $enabled = (Get-ItemProperty -Path $_.PSPath -Name 'Enabled' -ErrorAction SilentlyContinue).Enabled
+        $results += "$name|Enabled=$enabled"
+      }
+    }
+    if ($results.Count -eq 0) { 'No explicit hash registry entries (using system defaults)' }
+    else { $results -join "`n" }
+  register: pqc_win_hash_registry_raw
+  changed_when: false
+
+- name: CBOM Discovery | Get .NET Framework strong crypto settings
+  ansible.windows.win_shell: |
+    $paths = @(
+      'HKLM:\SOFTWARE\Microsoft\.NETFramework\v4.0.30319',
+      'HKLM:\SOFTWARE\Wow6432Node\Microsoft\.NETFramework\v4.0.30319',
+      'HKLM:\SOFTWARE\Microsoft\.NETFramework\v2.0.50727',
+      'HKLM:\SOFTWARE\Wow6432Node\Microsoft\.NETFramework\v2.0.50727'
+    )
+    $results = @()
+    foreach ($path in $paths) {
+      if (Test-Path $path) {
+        $sc = (Get-ItemProperty -Path $path -Name 'SchUseStrongCrypto' -ErrorAction SilentlyContinue).SchUseStrongCrypto
+        $tls12 = (Get-ItemProperty -Path $path -Name 'SystemDefaultTlsVersions' -ErrorAction SilentlyContinue).SystemDefaultTlsVersions
+        $results += "$path|SchUseStrongCrypto=$sc|SystemDefaultTlsVersions=$tls12"
+      }
+    }
+    if ($results.Count -eq 0) { 'No .NET registry entries found' }
+    else { $results -join "`n" }
+  register: pqc_win_dotnet_crypto_raw
+  changed_when: false
+
+- name: CBOM Discovery | Get Windows Certificate Store summary
+  ansible.windows.win_shell: |
+    $stores = @('My', 'Root', 'CA', 'WebHosting')
+    $results = @()
+    foreach ($store in $stores) {
+      try {
+        $certs = Get-ChildItem -Path "Cert:\LocalMachine\$store" -ErrorAction Stop
+        foreach ($cert in $certs) {
+          $keySize = ''
+          try { $keySize = $cert.PublicKey.Key.KeySize } catch {}
+          $results += "STORE:$store|SUBJECT:$($cert.Subject)|THUMBPRINT:$($cert.Thumbprint)|ALG:$($cert.SignatureAlgorithm.FriendlyName)|KEYSIZE:$keySize|EXPIRY:$($cert.NotAfter.ToString('yyyy-MM-dd'))|EXPIRED:$($cert.NotAfter -lt (Get-Date))"
+        }
+      } catch { $results += "STORE:$store|ERROR:$_" }
+    }
+    if ($results.Count -eq 0) { 'No certificates found' }
+    else { $results -join "`n" }
+  register: pqc_win_cert_store_raw
+  changed_when: false
+
+- name: CBOM Discovery | Check OpenSSH installation and config
+  ansible.windows.win_shell: |
+    $results = @()
+    $sshdSvc = Get-Service -Name sshd -ErrorAction SilentlyContinue
+    if ($sshdSvc) {
+      $results += "SSHD_STATUS:$($sshdSvc.Status)"
+      $configPaths = @(
+        "$env:ProgramData\ssh\sshd_config",
+        "$env:SystemRoot\System32\OpenSSH\sshd_config"
+      )
+      foreach ($path in $configPaths) {
+        if (Test-Path $path) {
+          $results += "SSHD_CONFIG:$path"
+          $content = Get-Content $path | Where-Object { $_ -notmatch '^\s*#' -and $_ -match '(KexAlgorithms|Ciphers|MACs|HostKeyAlgorithms)' }
+          $content | ForEach-Object { $results += "CONFIG:$_" }
+        }
+      }
+      $keyFiles = Get-ChildItem -Path "$env:ProgramData\ssh" -Filter 'ssh_host_*_key' -ErrorAction SilentlyContinue
+      foreach ($key in $keyFiles) {
+        $results += "HOST_KEY:$($key.FullName)"
+      }
+    } else {
+      $results += "SSHD_STATUS:not_installed"
+    }
+    $results -join "`n"
+  register: pqc_win_ssh_raw
+  changed_when: false
+
+- name: CBOM Discovery | Check TPM status
+  ansible.windows.win_shell: |
+    try {
+      $tpm = Get-Tpm -ErrorAction Stop
+      "TPM_Present:$($tpm.TpmPresent)|TPM_Ready:$($tpm.TpmReady)|TPM_Enabled:$($tpm.TpmEnabled)|Manufacturer:$($tpm.ManufacturerIdTxt)|Spec:$($tpm.SpecVersion)"
+    } catch {
+      "TPM_Present:false|ERROR:$_"
+    }
+  register: pqc_win_tpm_raw
+  changed_when: false
+  failed_when: false
+
+- name: CBOM Discovery | Check BitLocker status
+  ansible.windows.win_shell: |
+    try {
+      $bl = Get-BitLockerVolume -ErrorAction Stop | Select-Object MountPoint, VolumeStatus, EncryptionMethod, KeyProtector
+      $results = @()
+      foreach ($vol in $bl) {
+        $results += "VOLUME:$($vol.MountPoint)|STATUS:$($vol.VolumeStatus)|METHOD:$($vol.EncryptionMethod)"
+      }
+      if ($results.Count -eq 0) { 'No BitLocker volumes found' }
+      else { $results -join "`n" }
+    } catch {
+      "BitLocker query failed: $_"
+    }
+  register: pqc_win_bitlocker_raw
+  changed_when: false
+  failed_when: false
+
+- name: CBOM Discovery | Check Windows Crypto API providers (CNG)
+  ansible.windows.win_shell: |
+    $results = @()
+    try {
+      certutil -csplist 2>&1 | Select-String 'Provider Name' | ForEach-Object {
+        $results += $_.ToString().Trim()
+      }
+    } catch {}
+    if ($results.Count -eq 0) { 'Could not enumerate CNG providers' }
+    else { $results -join "`n" }
+  register: pqc_win_cng_providers_raw
+  changed_when: false
+  failed_when: false
+
+- name: CBOM Discovery | Check IIS TLS binding status
+  ansible.windows.win_shell: |
+    $results = @()
+    $iisSvc = Get-Service -Name W3SVC -ErrorAction SilentlyContinue
+    if ($iisSvc) {
+      $results += "IIS_STATUS:$($iisSvc.Status)"
+      try {
+        Import-Module WebAdministration -ErrorAction Stop
+        $bindings = Get-WebBinding | Where-Object { $_.protocol -eq 'https' }
+        foreach ($b in $bindings) {
+          $results += "IIS_BINDING:$($b.bindingInformation)|PROTOCOL:$($b.protocol)"
+        }
+      } catch {
+        $results += "IIS_BINDING:could not query (WebAdministration module unavailable)"
+      }
+    } else {
+      $results += "IIS_STATUS:not_installed"
+    }
+    $results -join "`n"
+  register: pqc_win_iis_raw
+  changed_when: false
+  failed_when: false
+
+- name: CBOM Discovery | Check RDP TLS security settings
+  ansible.windows.win_shell: |
+    $rdpPath = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services'
+    $rdpPath2 = 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp'
+    $results = @()
+    foreach ($path in @($rdpPath, $rdpPath2)) {
+      if (Test-Path $path) {
+        $sec = (Get-ItemProperty -Path $path -Name SecurityLayer -ErrorAction SilentlyContinue).SecurityLayer
+        $enc = (Get-ItemProperty -Path $path -Name MinEncryptionLevel -ErrorAction SilentlyContinue).MinEncryptionLevel
+        $nla = (Get-ItemProperty -Path $path -Name UserAuthentication -ErrorAction SilentlyContinue).UserAuthentication
+        $results += "$path|SecurityLayer=$sec|MinEncryptionLevel=$enc|NLA=$nla"
+      }
+    }
+    if ($results.Count -eq 0) { 'RDP using default settings (no policy override)' }
+    else { $results -join "`n" }
+  register: pqc_win_rdp_raw
+  changed_when: false
+
+- name: CBOM Discovery | Consolidate inventory results
+  ansible.builtin.set_fact:
+    pqc_inventory:
+      timestamp: "{{ ansible_date_time.iso8601 }}"
+      host: "{{ ansible_fqdn }}"
+      os: "{{ pqc_os_info }}"
+      win_build: "{{ pqc_win_build_raw.stdout | trim }}"
+      pqc_hybrid_supported: "{{ pqc_win_build_raw.stdout | trim | int >= pqc_win_pqc_hybrid_min_build }}"
+      schannel:
+        protocols: "{{ pqc_win_protocols_raw.stdout_lines | default([]) }}"
+        ciphers_registry: "{{ pqc_win_cipher_registry_raw.stdout_lines | default([]) }}"
+        hashes_registry: "{{ pqc_win_hash_registry_raw.stdout_lines | default([]) }}"
+      tls:
+        active_cipher_suites: "{{ pqc_win_cipher_suites_raw.stdout_lines | default([]) }}"
+        ecc_curves: "{{ pqc_win_ecc_curves_raw.stdout_lines | default([]) }}"
+      dotnet:
+        crypto_settings: "{{ pqc_win_dotnet_crypto_raw.stdout_lines | default([]) }}"
+      certificates:
+        store_summary: "{{ pqc_win_cert_store_raw.stdout_lines | default([]) }}"
+        count: "{{ pqc_win_cert_store_raw.stdout_lines | default([]) | select('match', '^STORE:') | list | length }}"
+      ssh:
+        raw: "{{ pqc_win_ssh_raw.stdout_lines | default([]) }}"
+        installed: "{{ 'not_installed' not in pqc_win_ssh_raw.stdout }}"
+      hardware:
+        tpm: "{{ pqc_win_tpm_raw.stdout | trim }}"
+        bitlocker: "{{ pqc_win_bitlocker_raw.stdout_lines | default([]) }}"
+        cng_providers: "{{ pqc_win_cng_providers_raw.stdout_lines | default([]) }}"
+      services:
+        iis: "{{ pqc_win_iis_raw.stdout_lines | default([]) }}"
+        rdp: "{{ pqc_win_rdp_raw.stdout_lines | default([]) }}"
+
+- name: CBOM Discovery | Save CBOM discovery data to file
+  ansible.windows.win_copy:
+    content: "{{ pqc_inventory | to_nice_json }}"
+    dest: "{{ pqc_win_report_dir }}\\cbom_discovery_{{ ansible_hostname }}.json"
+  when: pqc_run_report | bool

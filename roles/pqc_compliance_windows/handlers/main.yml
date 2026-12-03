@@ -1,0 +1,24 @@
+---
+- name: Restart IIS
+  ansible.windows.win_service:
+    name: W3SVC
+    state: restarted
+  listen: restart iis
+
+- name: Restart WinRM
+  ansible.windows.win_service:
+    name: WinRM
+    state: restarted
+  listen: restart winrm
+
+- name: Restart SSH
+  ansible.windows.win_service:
+    name: sshd
+    state: restarted
+  listen: restart windows sshd
+
+- name: Restart RDP
+  ansible.windows.win_service:
+    name: TermService
+    state: restarted
+  listen: restart rdp

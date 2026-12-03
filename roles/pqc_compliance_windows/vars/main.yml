@@ -1,0 +1,64 @@
+---
+pqc_win_quantum_vulnerable_key_types:
+  - RSA
+  - DSA
+  - DH
+  - ECDSA
+  - ECDH
+
+pqc_win_quantum_safe_key_types:
+  - ED25519
+  - ML-KEM
+  - ML-DSA
+  - SLH-DSA
+
+pqc_win_risk_levels:
+  critical:
+    score: 10
+    action: "Immediate remediation required"
+  high:
+    score: 7
+    action: "Remediate within 30 days"
+  medium:
+    score: 4
+    action: "Remediate within 90 days"
+  low:
+    score: 1
+    action: "Monitor and plan transition"
+
+# Windows versions that support TLS 1.3 natively
+pqc_win_tls13_min_build: 17763    # Windows Server 2019 / Windows 10 1809
+pqc_win_pqc_hybrid_min_build: 26100  # Windows 11 24H2 / Server 2025
+
+# Schannel paths for protocols
+pqc_win_protocol_reg_paths:
+  "SSL 2.0":
+    server: 'HKLM:\SYSTEM\CurrentControlSet\Control\SecurityProviders\SCHANNEL\Protocols\SSL 2.0\Server'
+    client: 'HKLM:\SYSTEM\CurrentControlSet\Control\SecurityProviders\SCHANNEL\Protocols\SSL 2.0\Client'
+    disabled_by_default: true
+    enable_value: 0
+  "SSL 3.0":
+    server: 'HKLM:\SYSTEM\CurrentControlSet\Control\SecurityProviders\SCHANNEL\Protocols\SSL 3.0\Server'
+    client: 'HKLM:\SYSTEM\CurrentControlSet\Control\SecurityProviders\SCHANNEL\Protocols\SSL 3.0\Client'
+    disabled_by_default: true
+    enable_value: 0
+  "TLS 1.0":
+    server: 'HKLM:\SYSTEM\CurrentControlSet\Control\SecurityProviders\SCHANNEL\Protocols\TLS 1.0\Server'
+    client: 'HKLM:\SYSTEM\CurrentControlSet\Control\SecurityProviders\SCHANNEL\Protocols\TLS 1.0\Client'
+    disabled_by_default: false
+    enable_value: 0
+  "TLS 1.1":
+    server: 'HKLM:\SYSTEM\CurrentControlSet\Control\SecurityProviders\SCHANNEL\Protocols\TLS 1.1\Server'
+    client: 'HKLM:\SYSTEM\CurrentControlSet\Control\SecurityProviders\SCHANNEL\Protocols\TLS 1.1\Client'
+    disabled_by_default: false
+    enable_value: 0
+  "TLS 1.2":
+    server: 'HKLM:\SYSTEM\CurrentControlSet\Control\SecurityProviders\SCHANNEL\Protocols\TLS 1.2\Server'
+    client: 'HKLM:\SYSTEM\CurrentControlSet\Control\SecurityProviders\SCHANNEL\Protocols\TLS 1.2\Client'
+    disabled_by_default: false
+    enable_value: 1
+  "TLS 1.3":
+    server: 'HKLM:\SYSTEM\CurrentControlSet\Control\SecurityProviders\SCHANNEL\Protocols\TLS 1.3\Server'
+    client: 'HKLM:\SYSTEM\CurrentControlSet\Control\SecurityProviders\SCHANNEL\Protocols\TLS 1.3\Client'
+    disabled_by_default: false
+    enable_value: 1

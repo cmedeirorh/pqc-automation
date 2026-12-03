@@ -1,5 +1,9 @@
 ---
-- name: PQC CBOM Discovery and Compliance Assessment (Read-Only / Dry Run)
+# PQC CBOM Discovery and Compliance Assessment
+# Automatically selects the correct role based on OS family
+# Linux/RHEL: pqc_compliance | Windows: pqc_compliance_windows
+
+- name: PQC CBOM Discovery — Linux / RHEL hosts
   hosts: "{{ target_hosts | default('all') }}"
   become: true
   gather_facts: true
@@ -10,7 +14,28 @@
     pqc_run_assessment: true
     pqc_run_remediation: false
     pqc_run_report: true
-    pqc_cbom_enabled: true        # Always generate CycloneDX CBOM during discovery
+    pqc_cbom_enabled: true
 
-  roles:
-    - pqc_compliance
+  tasks:
+    - name: Run PQC CBOM Discovery for Linux/RHEL
+      ansible.builtin.include_role:
+        name: pqc_compliance
+      when: ansible_os_family in ['RedHat', 'Debian', 'Suse', 'Alpine']
+
+- name: PQC CBOM Discovery — Windows hosts
+  hosts: "{{ target_hosts | default('all') }}"
+  gather_facts: true
+
+  vars:
+    pqc_mode: dry_run
+    pqc_run_inventory: true       # Phase 1: CBOM Discovery
+    pqc_run_assessment: true
+    pqc_run_remediation: false
+    pqc_run_report: true
+    pqc_cbom_enabled: true
+
+  tasks:
+    - name: Run PQC CBOM Discovery for Windows
+      ansible.builtin.include_role:
+        name: pqc_compliance_windows
+      when: ansible_os_family == 'Windows'

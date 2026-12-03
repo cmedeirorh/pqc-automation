@@ -11,6 +11,7 @@ all:
         ansible_user: ansible
         ansible_become: true
         ansible_become_method: sudo
+
     rhel10_servers:
       hosts:
         rhel10-server-01:
@@ -19,3 +20,33 @@ all:
         ansible_user: ansible
         pqc_target_crypto_policy: CNSA
         pqc_harden_java: true
+
+    windows_servers:
+      hosts:
+        win-server-01:
+          ansible_host: 192.168.1.30
+        win-server-02:
+          ansible_host: 192.168.1.31
+      vars:
+        ansible_user: Administrator
+        ansible_password: "{{ vault_win_admin_password }}"
+        ansible_connection: winrm
+        ansible_winrm_transport: ntlm
+        ansible_winrm_server_cert_validation: ignore
+        ansible_port: 5985
+        pqc_win_harden_rdp: true
+        pqc_win_harden_iis: true
+
+    windows_server_2025:
+      hosts:
+        win2025-01:
+          ansible_host: 192.168.1.40
+      vars:
+        ansible_user: Administrator
+        ansible_password: "{{ vault_win_admin_password }}"
+        ansible_connection: winrm
+        ansible_winrm_transport: ntlm
+        ansible_winrm_server_cert_validation: ignore
+        ansible_port: 5985
+        pqc_win_harden_rdp: true
+        pqc_win_harden_iis: true
