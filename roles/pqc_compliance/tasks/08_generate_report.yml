@@ -1,0 +1,85 @@
+---
+# ============================================================
+# Phase 4: Generate PQC Compliance Report
+# ============================================================
+
+- name: Report | Compile full assessment data
+  ansible.builtin.set_fact:
+    pqc_full_report:
+      metadata:
+        generated_at: "{{ ansible_date_time.iso8601 }}"
+        generated_by: "pqc_compliance Ansible Role"
+        host: "{{ ansible_fqdn }}"
+        ip_address: "{{ ansible_default_ipv4.address | default('unknown') }}"
+        role_mode: "{{ pqc_mode }}"
+        compliance_frameworks:
+          - "NSA CNSA 2.0"
+          - "NSA CSA December 2026"
+          - "NIST FIPS 203 (ML-KEM)"
+          - "NIST FIPS 204 (ML-DSA)"
+          - "NIST FIPS 205 (SLH-DSA)"
+      executive_summary:
+        overall_risk_level: "{{ pqc_overall_risk_level | default('unknown') }}"
+        overall_risk_score: "{{ pqc_overall_risk_score | default(0) }}"
+        total_findings: "{{ pqc_risk_findings | default([]) | length }}"
+        critical_findings: "{{ pqc_risk_findings | default([]) | selectattr('risk', 'equalto', 'critical') | list | length }}"
+        high_findings: "{{ pqc_risk_findings | default([]) | selectattr('risk', 'equalto', 'high') | list | length }}"
+        medium_findings: "{{ pqc_risk_findings | default([]) | selectattr('risk', 'equalto', 'medium') | list | length }}"
+        low_findings: "{{ pqc_risk_findings | default([]) | selectattr('risk', 'equalto', 'low') | list | length }}"
+        crypto_policy_compliant: "{{ pqc_current_crypto_policy in ['FUTURE', 'CNSA'] }}"
+        fips_enabled: "{{ pqc_fips_enabled | default(false) }}"
+        certificates_found: "{{ pqc_inventory.certificates.count | default(0) }}"
+        vulnerable_certs: "{{ pqc_vulnerable_certs | default([]) | length }}"
+        expiring_certs: "{{ pqc_expiring_certs | default([]) | length }}"
+      inventory: "{{ pqc_inventory | default({}) }}"
+      risk_findings: "{{ pqc_risk_findings | default([]) }}"
+      certificates:
+        all: "{{ pqc_certificate_inventory | default([]) | map(attribute='path') | list }}"
+        vulnerable: "{{ pqc_vulnerable_certs | default([]) }}"
+        expiring: "{{ pqc_expiring_certs | default([]) }}"
+      remediation_summary:
+        crypto_policy_applied: "{{ pqc_policy_set_result is defined and pqc_policy_set_result.changed | default(false) }}"
+        ssh_hardened: "{{ pqc_mode == 'enforce' and pqc_harden_sshd | bool }}"
+        services_hardened: "{{ pqc_mode == 'enforce' }}"
+      cnsa2_compliance_checklist:
+        - item: "System crypto policy at FUTURE/CNSA level"
+          status: "{{ 'PASS' if pqc_current_crypto_policy in ['FUTURE', 'CNSA'] else 'FAIL' }}"
+        - item: "SSH using PQC-hybrid KEX algorithms"
+          status: "{{ 'INFO - check sshd_config' }}"
+        - item: "TLS 1.2+ enforced (1.3 preferred)"
+          status: "{{ 'PASS' if pqc_current_crypto_policy in ['FUTURE', 'CNSA'] else 'REVIEW' }}"
+        - item: "RSA keys >= 3072 bits"
+          status: "{{ 'FAIL' if pqc_risk_findings | selectattr('category', 'equalto', 'ssh_host_keys') | list | length > 0 else 'PASS' }}"
+        - item: "No SHA-1 or MD5 usage"
+          status: "{{ 'REVIEW' }}"
+        - item: "No SSLv2/3 or TLS 1.0/1.1"
+          status: "{{ 'PASS' if pqc_current_crypto_policy in ['FUTURE', 'CNSA'] else 'REVIEW' }}"
+        - item: "PQC certificates in use (ML-DSA/SLH-DSA)"
+          status: "REVIEW - requires PKI migration"
+
+- name: Report | Write JSON report
+  ansible.builtin.copy:
+    content: "{{ pqc_full_report | to_nice_json }}"
+    dest: "{{ pqc_report_dir }}/pqc_report_{{ ansible_hostname }}_{{ ansible_date_time.date }}.json"
+    owner: root
+    group: root
+    mode: "0640"
+  when: "'json' in pqc_report_formats"
+
+- name: Report | Write HTML report
+  ansible.builtin.template:
+    src: pqc_report.html.j2
+    dest: "{{ pqc_report_dir }}/pqc_report_{{ ansible_hostname }}_{{ ansible_date_time.date }}.html"
+    owner: root
+    group: root
+    mode: "0640"
+  when: "'html' in pqc_report_formats"
+
+- name: Report | Print report location
+  ansible.builtin.debug:
+    msg:
+      - "PQC Compliance reports written to {{ pqc_report_dir }}"
+      - "JSON: pqc_report_{{ ansible_hostname }}_{{ ansible_date_time.date }}.json"
+      - "HTML: pqc_report_{{ ansible_hostname }}_{{ ansible_date_time.date }}.html"
+      - "Risk Level: {{ pqc_overall_risk_level | default('unknown') | upper }}"
+      - "Score: {{ pqc_overall_risk_score | default(0) }}"

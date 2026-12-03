@@ -1,0 +1,21 @@
+---
+all:
+  children:
+    rhel_servers:
+      hosts:
+        rhel-server-01:
+          ansible_host: 192.168.1.10
+        rhel-server-02:
+          ansible_host: 192.168.1.11
+      vars:
+        ansible_user: ansible
+        ansible_become: true
+        ansible_become_method: sudo
+    rhel10_servers:
+      hosts:
+        rhel10-server-01:
+          ansible_host: 192.168.1.20
+      vars:
+        ansible_user: ansible
+        pqc_target_crypto_policy: CNSA
+        pqc_harden_java: true

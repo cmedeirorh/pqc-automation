@@ -1,0 +1,36 @@
+---
+- name: Restart sshd
+  ansible.builtin.service:
+    name: sshd
+    state: restarted
+  listen: restart sshd
+
+- name: Reload sshd
+  ansible.builtin.service:
+    name: sshd
+    state: reloaded
+  listen: reload sshd
+
+- name: Restart httpd
+  ansible.builtin.service:
+    name: httpd
+    state: restarted
+  listen: restart httpd
+
+- name: Restart nginx
+  ansible.builtin.service:
+    name: nginx
+    state: restarted
+  listen: restart nginx
+
+- name: Restart postfix
+  ansible.builtin.service:
+    name: postfix
+    state: restarted
+  listen: restart postfix
+
+- name: Apply crypto policy
+  ansible.builtin.command:
+    cmd: update-crypto-policies
+  listen: apply crypto policy
+  changed_when: true

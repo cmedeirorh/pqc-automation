@@ -1,0 +1,74 @@
+---
+# ============================================================
+# Phase 3b: SSH PQC Hardening
+# Applies CNSA 2.0 compliant SSH configuration
+# ============================================================
+
+- name: SSH | Ensure openssh-server is installed
+  ansible.builtin.package:
+    name: openssh-server
+    state: present
+
+- name: SSH | Create PQC hardening drop-in config
+  ansible.builtin.template:
+    src: sshd_pqc_hardening.conf.j2
+    dest: "{{ pqc_ssh_config_path }}"
+    owner: root
+    group: root
+    mode: "0600"
+    backup: true
+  notify: restart sshd
+  when: pqc_mode == "enforce"
+
+- name: SSH | Show PQC SSH config (dry run)
+  ansible.builtin.debug:
+    msg:
+      - "DRY RUN - Would write SSH hardening config to {{ pqc_ssh_config_path }}"
+      - "KexAlgorithms: {{ pqc_ssh_allowed_kex | join(',') }}"
+      - "Ciphers: {{ pqc_ssh_allowed_ciphers | join(',') }}"
+      - "MACs: {{ pqc_ssh_allowed_macs | join(',') }}"
+  when: pqc_mode == "dry_run"
+
+- name: SSH | Check for weak RSA host keys
+  ansible.builtin.shell:
+    cmd: |
+      for keyfile in /etc/ssh/ssh_host_rsa_key; do
+        [[ -f "$keyfile" ]] || continue
+        bits=$(ssh-keygen -l -f "$keyfile.pub" 2>/dev/null | awk '{print $1}')
+        if [[ -n "$bits" && "$bits" -lt {{ pqc_ssh_min_rsa_bits }} ]]; then
+          echo "WEAK:$keyfile:$bits"
+        fi
+      done
+  register: pqc_weak_rsa_keys_raw
+  changed_when: false
+  failed_when: false
+
+- name: SSH | Regenerate weak RSA host key
+  ansible.builtin.command:
+    cmd: "ssh-keygen -t rsa -b {{ pqc_ssh_min_rsa_bits }} -f /etc/ssh/ssh_host_rsa_key -N '' -q"
+  when:
+    - pqc_ssh_regenerate_weak_host_keys | bool
+    - pqc_mode == "enforce"
+    - pqc_weak_rsa_keys_raw.stdout | length > 0
+  notify: restart sshd
+
+- name: SSH | Ensure Ed25519 host key exists
+  ansible.builtin.shell:
+    cmd: |
+      if [[ ! -f /etc/ssh/ssh_host_ed25519_key ]]; then
+        ssh-keygen -t ed25519 -f /etc/ssh/ssh_host_ed25519_key -N '' -q
+        echo "generated"
+      else
+        echo "exists"
+      fi
+  register: pqc_ed25519_key_result
+  changed_when: pqc_ed25519_key_result.stdout == "generated"
+  when: pqc_mode == "enforce"
+
+- name: SSH | Verify sshd config is valid
+  ansible.builtin.command:
+    cmd: sshd -t
+  register: pqc_sshd_config_test
+  changed_when: false
+  failed_when: pqc_sshd_config_test.rc != 0
+  when: pqc_mode == "enforce"

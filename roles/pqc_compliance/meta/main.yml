@@ -1,0 +1,22 @@
+galaxy_info:
+  role_name: pqc_compliance
+  author: Red Hat
+  description: >
+    Implements Post-Quantum Cryptography (PQC) compliance for RHEL systems
+    per NSA CNSA 2.0 and the December 2026 "Immediate Actions Toward PQC" advisory.
+  license: Apache-2.0
+  min_ansible_version: "2.15"
+  platforms:
+    - name: EL
+      versions:
+        - "8"
+        - "9"
+        - "10"
+  galaxy_tags:
+    - security
+    - cryptography
+    - pqc
+    - cnsa
+    - rhel
+    - compliance
+dependencies: []

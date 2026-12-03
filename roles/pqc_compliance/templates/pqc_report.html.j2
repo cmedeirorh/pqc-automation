@@ -1,0 +1,427 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>PQC Compliance Report - {{ pqc_full_report.metadata.host }}</title>
+<style>
+  :root {
+    --rh-red: #EE0000;
+    --rh-dark: #151515;
+    --rh-gray: #3c3f42;
+    --rh-light: #f5f5f5;
+    --risk-critical: #dc3545;
+    --risk-high: #fd7e14;
+    --risk-medium: #ffc107;
+    --risk-low: #28a745;
+    --pass: #28a745;
+    --fail: #dc3545;
+    --review: #6c757d;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: 'Red Hat Display', 'Liberation Sans', Arial, sans-serif; background: #f0f0f0; color: #333; }
+  header { background: var(--rh-dark); color: white; padding: 24px 40px; display: flex; align-items: center; gap: 20px; }
+  header .logo { font-size: 28px; font-weight: 700; color: var(--rh-red); letter-spacing: -1px; }
+  header h1 { font-size: 20px; font-weight: 400; color: #ccc; }
+  header .meta { margin-left: auto; text-align: right; font-size: 13px; color: #aaa; line-height: 1.6; }
+  .container { max-width: 1200px; margin: 32px auto; padding: 0 20px; }
+  .card { background: white; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,0.08); margin-bottom: 24px; overflow: hidden; }
+  .card-header { padding: 16px 24px; background: var(--rh-dark); color: white; font-size: 16px; font-weight: 600; border-left: 4px solid var(--rh-red); }
+  .card-body { padding: 24px; }
+  .summary-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 16px; margin-bottom: 20px; }
+  .stat-card { background: var(--rh-light); border-radius: 6px; padding: 16px; text-align: center; }
+  .stat-card .value { font-size: 36px; font-weight: 700; line-height: 1; }
+  .stat-card .label { font-size: 12px; color: #666; margin-top: 6px; text-transform: uppercase; letter-spacing: 0.5px; }
+  .risk-badge { display: inline-block; padding: 4px 12px; border-radius: 20px; color: white; font-size: 12px; font-weight: 700; text-transform: uppercase; }
+  .risk-critical { background: var(--risk-critical); }
+  .risk-high { background: var(--risk-high); }
+  .risk-medium { background: var(--risk-medium); color: #333; }
+  .risk-low { background: var(--risk-low); }
+  .status-pass { color: var(--pass); font-weight: 600; }
+  .status-fail { color: var(--fail); font-weight: 600; }
+  .status-review { color: var(--review); font-weight: 600; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th { background: #f8f8f8; border-bottom: 2px solid #dee2e6; padding: 10px 12px; text-align: left; font-weight: 600; color: #555; font-size: 12px; text-transform: uppercase; letter-spacing: 0.5px; }
+  td { padding: 10px 12px; border-bottom: 1px solid #f0f0f0; vertical-align: top; }
+  tr:last-child td { border-bottom: none; }
+  tr:hover td { background: #fafafa; }
+  .info-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .info-item { margin-bottom: 10px; }
+  .info-label { font-size: 11px; text-transform: uppercase; color: #888; letter-spacing: 0.5px; margin-bottom: 2px; }
+  .info-value { font-size: 14px; font-weight: 500; font-family: monospace; }
+  .checklist-item { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid #f0f0f0; }
+  .check-icon { font-size: 18px; width: 24px; text-align: center; }
+  .finding-remediation { font-size: 12px; color: #666; margin-top: 4px; font-style: italic; }
+  .advisory-box { background: #fff3cd; border: 1px solid #ffc107; border-radius: 6px; padding: 16px; margin-bottom: 20px; }
+  .advisory-box strong { color: #856404; }
+  footer { background: var(--rh-dark); color: #aaa; text-align: center; padding: 20px; font-size: 12px; margin-top: 40px; }
+  footer a { color: var(--rh-red); text-decoration: none; }
+  .algo-pill { display: inline-block; background: #e9ecef; border-radius: 4px; padding: 2px 8px; font-size: 11px; font-family: monospace; margin: 2px; }
+  .algo-pill.quantum-safe { background: #d4edda; color: #155724; }
+  .algo-pill.quantum-vulnerable { background: #f8d7da; color: #721c24; }
+  .progress-bar-wrap { background: #e9ecef; border-radius: 4px; height: 8px; overflow: hidden; }
+  .progress-bar { height: 100%; border-radius: 4px; }
+  pre { background: #1e1e1e; color: #d4d4d4; padding: 16px; border-radius: 6px; font-size: 12px; overflow-x: auto; white-space: pre-wrap; word-break: break-all; }
+  @media(max-width: 768px) { .info-grid { grid-template-columns: 1fr; } header { flex-direction: column; align-items: flex-start; } header .meta { margin-left: 0; text-align: left; } }
+</style>
+</head>
+<body>
+
+<header>
+  <div>
+    <div class="logo">Red Hat</div>
+    <h1>Post-Quantum Cryptography Compliance Report</h1>
+  </div>
+  <div class="meta">
+    <div><strong>Host:</strong> {{ pqc_full_report.metadata.host }}</div>
+    <div><strong>IP:</strong> {{ pqc_full_report.metadata.ip_address }}</div>
+    <div><strong>Generated:</strong> {{ pqc_full_report.metadata.generated_at }}</div>
+    <div><strong>Mode:</strong> {{ pqc_full_report.metadata.role_mode | upper }}</div>
+  </div>
+</header>
+
+<div class="container">
+
+  <div class="advisory-box">
+    <strong>&#9888; NSA Advisory &mdash; December 2026:</strong>
+    The National Security Agency issued a Cybersecurity Advisory urging <em>immediate</em> acceleration of
+    Post-Quantum Cryptography (PQC) transitions for National Security Systems. New cryptographic discoveries
+    and &ldquo;Harvest Now, Decrypt Later&rdquo; attacks make this critical. This report assesses compliance with
+    <strong>CNSA 2.0</strong> and NIST FIPS 203/204/205.
+  </div>
+
+  <!-- Executive Summary -->
+  <div class="card">
+    <div class="card-header">&#128203; Executive Summary</div>
+    <div class="card-body">
+      <div class="summary-grid">
+        <div class="stat-card">
+          <div class="value" style="color:
+            {% if pqc_full_report.executive_summary.overall_risk_level == 'critical' %}var(--risk-critical)
+            {% elif pqc_full_report.executive_summary.overall_risk_level == 'high' %}var(--risk-high)
+            {% elif pqc_full_report.executive_summary.overall_risk_level == 'medium' %}var(--risk-medium)
+            {% else %}var(--risk-low){% endif %}">
+            {{ pqc_full_report.executive_summary.overall_risk_level | upper }}
+          </div>
+          <div class="label">Overall Risk</div>
+        </div>
+        <div class="stat-card">
+          <div class="value">{{ pqc_full_report.executive_summary.overall_risk_score }}</div>
+          <div class="label">Risk Score</div>
+        </div>
+        <div class="stat-card">
+          <div class="value" style="color:var(--risk-critical)">{{ pqc_full_report.executive_summary.critical_findings }}</div>
+          <div class="label">Critical</div>
+        </div>
+        <div class="stat-card">
+          <div class="value" style="color:var(--risk-high)">{{ pqc_full_report.executive_summary.high_findings }}</div>
+          <div class="label">High</div>
+        </div>
+        <div class="stat-card">
+          <div class="value" style="color:var(--risk-medium)">{{ pqc_full_report.executive_summary.medium_findings }}</div>
+          <div class="label">Medium</div>
+        </div>
+        <div class="stat-card">
+          <div class="value" style="color:var(--risk-low)">{{ pqc_full_report.executive_summary.low_findings }}</div>
+          <div class="label">Low</div>
+        </div>
+        <div class="stat-card">
+          <div class="value">{{ pqc_full_report.executive_summary.certificates_found }}</div>
+          <div class="label">Certs Found</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- System Information -->
+  <div class="card">
+    <div class="card-header">&#128187; System Information</div>
+    <div class="card-body">
+      <div class="info-grid">
+        <div>
+          <div class="info-item">
+            <div class="info-label">Hostname</div>
+            <div class="info-value">{{ pqc_full_report.inventory.host }}</div>
+          </div>
+          <div class="info-item">
+            <div class="info-label">Operating System</div>
+            <div class="info-value">{{ pqc_full_report.inventory.os.distribution }} {{ pqc_full_report.inventory.os.version }}</div>
+          </div>
+          <div class="info-item">
+            <div class="info-label">Kernel</div>
+            <div class="info-value">{{ pqc_full_report.inventory.os.kernel }}</div>
+          </div>
+          <div class="info-item">
+            <div class="info-label">Architecture</div>
+            <div class="info-value">{{ pqc_full_report.inventory.os.architecture }}</div>
+          </div>
+        </div>
+        <div>
+          <div class="info-item">
+            <div class="info-label">Crypto Policy</div>
+            <div class="info-value">
+              {{ pqc_full_report.inventory.crypto_policy.current }}
+              {% if pqc_full_report.executive_summary.crypto_policy_compliant %}
+                <span class="risk-badge risk-low" style="font-size:10px">COMPLIANT</span>
+              {% else %}
+                <span class="risk-badge risk-high" style="font-size:10px">NON-COMPLIANT</span>
+              {% endif %}
+            </div>
+          </div>
+          <div class="info-item">
+            <div class="info-label">FIPS Mode</div>
+            <div class="info-value">{{ 'ENABLED' if pqc_full_report.executive_summary.fips_enabled else 'DISABLED' }}</div>
+          </div>
+          <div class="info-item">
+            <div class="info-label">OQS Provider (PQC)</div>
+            <div class="info-value">{{ 'AVAILABLE' if pqc_full_report.inventory.openssl.oqs_provider else 'NOT AVAILABLE' }}</div>
+          </div>
+          <div class="info-item">
+            <div class="info-label">NSS Version</div>
+            <div class="info-value">{{ pqc_full_report.inventory.nss.version }}</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- OpenSSL Information -->
+  <div class="card">
+    <div class="card-header">&#128274; OpenSSL &amp; Cryptographic Libraries</div>
+    <div class="card-body">
+      <div class="info-label" style="margin-bottom:8px">OpenSSL Version Details</div>
+      <pre>{{ pqc_full_report.inventory.openssl.version | join('\n') }}</pre>
+      <br>
+      <div class="info-label" style="margin-bottom:8px">Installed Crypto Packages</div>
+      <div>
+        {% for pkg in pqc_full_report.inventory.packages.crypto_related %}
+          <span class="algo-pill {% if 'oqs' in pkg | lower or 'liboqs' in pkg | lower %}quantum-safe{% endif %}">{{ pkg }}</span>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+
+  <!-- SSH Analysis -->
+  <div class="card">
+    <div class="card-header">&#128273; SSH Configuration Analysis</div>
+    <div class="card-body">
+      <h3 style="font-size:14px;margin-bottom:12px;color:#555">Host Keys</h3>
+      <table>
+        <thead>
+          <tr><th>Key File</th><th>Details</th><th>Risk</th></tr>
+        </thead>
+        <tbody>
+          {% for key in pqc_full_report.inventory.ssh.host_keys %}
+          <tr>
+            <td style="font-family:monospace;font-size:12px">{{ key.path }}</td>
+            <td style="font-family:monospace;font-size:12px">{{ key.details }}</td>
+            <td>
+              {% if 'ED25519' in key.details | upper %}
+                <span class="risk-badge risk-low">PQC-READY</span>
+              {% elif 'ECDSA' in key.details | upper %}
+                <span class="risk-badge risk-medium">TRANSITIONAL</span>
+              {% else %}
+                <span class="risk-badge risk-high">VULNERABLE</span>
+              {% endif %}
+            </td>
+          </tr>
+          {% else %}
+          <tr><td colspan="3" style="color:#999;font-style:italic">No SSH host keys found</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+
+      <h3 style="font-size:14px;margin:20px 0 12px;color:#555">Active SSH Daemon Configuration</h3>
+      <pre>{{ pqc_full_report.inventory.ssh.active_config | join('\n') if pqc_full_report.inventory.ssh.active_config else 'Could not retrieve active configuration' }}</pre>
+    </div>
+  </div>
+
+  <!-- Certificate Inventory -->
+  <div class="card">
+    <div class="card-header">&#128196; TLS Certificate Inventory</div>
+    <div class="card-body">
+      <table>
+        <thead>
+          <tr><th>Certificate Path</th><th>Status</th></tr>
+        </thead>
+        <tbody>
+          {% for cert_path in pqc_full_report.certificates.all %}
+          <tr>
+            <td style="font-family:monospace;font-size:12px">{{ cert_path }}</td>
+            <td>
+              {% if cert_path in pqc_full_report.certificates.expiring %}
+                <span class="risk-badge risk-critical">EXPIRING</span>
+              {% elif cert_path in pqc_full_report.certificates.vulnerable %}
+                <span class="risk-badge risk-high">VULNERABLE ALG</span>
+              {% else %}
+                <span class="risk-badge risk-low">OK</span>
+              {% endif %}
+            </td>
+          </tr>
+          {% else %}
+          <tr><td colspan="2" style="color:#999;font-style:italic">No certificates found in scanned paths</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- Risk Findings -->
+  <div class="card">
+    <div class="card-header">&#9888; Risk Findings</div>
+    <div class="card-body">
+      {% if pqc_full_report.risk_findings %}
+      <table>
+        <thead>
+          <tr><th>Severity</th><th>Category</th><th>Finding</th><th>Remediation</th></tr>
+        </thead>
+        <tbody>
+          {% for finding in pqc_full_report.risk_findings | sort(attribute='risk', reverse=false) %}
+          <tr>
+            <td><span class="risk-badge risk-{{ finding.risk }}">{{ finding.risk | upper }}</span></td>
+            <td style="font-size:12px;font-weight:600">{{ finding.category | replace('_', ' ') | title }}</td>
+            <td>
+              <div>{{ finding.finding }}</div>
+              <div class="finding-remediation">CNSA 2.0: {{ finding.cnsa_note }}</div>
+            </td>
+            <td style="font-size:12px;color:#555">{{ finding.remediation }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% else %}
+      <p style="color:#28a745;font-weight:600">&#10004; No risk findings detected. System appears compliant.</p>
+      {% endif %}
+    </div>
+  </div>
+
+  <!-- CNSA 2.0 Compliance Checklist -->
+  <div class="card">
+    <div class="card-header">&#9989; CNSA 2.0 Compliance Checklist</div>
+    <div class="card-body">
+      {% for item in pqc_full_report.cnsa2_compliance_checklist %}
+      <div class="checklist-item">
+        <div class="check-icon">
+          {% if item.status == 'PASS' %}&#10004;
+          {% elif item.status == 'FAIL' %}&#10008;
+          {% else %}&#8505;{% endif %}
+        </div>
+        <div style="flex:1">
+          <span class="
+            {% if item.status == 'PASS' %}status-pass
+            {% elif item.status == 'FAIL' %}status-fail
+            {% else %}status-review{% endif %}">
+            [{{ item.status }}]
+          </span>
+          {{ item.item }}
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+
+  <!-- Running Services -->
+  <div class="card">
+    <div class="card-header">&#127760; Running Services Using TLS</div>
+    <div class="card-body">
+      {% if pqc_full_report.inventory.services.tls_services %}
+      <table>
+        <thead><tr><th>Service</th></tr></thead>
+        <tbody>
+          {% for svc in pqc_full_report.inventory.services.tls_services %}
+          <tr><td style="font-family:monospace">{{ svc }}</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% else %}
+      <p style="color:#999;font-style:italic">No TLS-using services detected</p>
+      {% endif %}
+
+      <h3 style="font-size:14px;margin:16px 0 8px;color:#555">Listening Ports</h3>
+      <pre>{{ pqc_full_report.inventory.services.listening_ports | join('\n') if pqc_full_report.inventory.services.listening_ports else 'None detected' }}</pre>
+    </div>
+  </div>
+
+  <!-- Recommended Actions -->
+  <div class="card">
+    <div class="card-header">&#128295; Priority Remediation Actions (CNSA 2.0)</div>
+    <div class="card-body">
+      <table>
+        <thead><tr><th>#</th><th>Priority</th><th>Action</th><th>Command / Reference</th></tr></thead>
+        <tbody>
+          <tr>
+            <td>1</td>
+            <td><span class="risk-badge risk-critical">CRITICAL</span></td>
+            <td>Upgrade system crypto policy to FUTURE or CNSA</td>
+            <td style="font-family:monospace;font-size:12px">update-crypto-policies --set FUTURE</td>
+          </tr>
+          <tr>
+            <td>2</td>
+            <td><span class="risk-badge risk-high">HIGH</span></td>
+            <td>Enable PQC-hybrid KEX in SSH daemon</td>
+            <td style="font-size:12px">Deploy role with pqc_mode=enforce, pqc_harden_sshd=true</td>
+          </tr>
+          <tr>
+            <td>3</td>
+            <td><span class="risk-badge risk-high">HIGH</span></td>
+            <td>Replace RSA host keys &lt;3072 bits; add Ed25519 host keys</td>
+            <td style="font-family:monospace;font-size:12px">ssh-keygen -t ed25519 -f /etc/ssh/ssh_host_ed25519_key</td>
+          </tr>
+          <tr>
+            <td>4</td>
+            <td><span class="risk-badge risk-high">HIGH</span></td>
+            <td>Enforce TLS 1.2+ on all services (1.3 preferred)</td>
+            <td style="font-size:12px">Configure httpd/nginx/postfix per role tasks</td>
+          </tr>
+          <tr>
+            <td>5</td>
+            <td><span class="risk-badge risk-medium">MEDIUM</span></td>
+            <td>Install OQS provider for ML-KEM/ML-DSA support (RHEL 10+)</td>
+            <td style="font-family:monospace;font-size:12px">dnf install oqs-provider</td>
+          </tr>
+          <tr>
+            <td>6</td>
+            <td><span class="risk-badge risk-medium">MEDIUM</span></td>
+            <td>Plan PKI migration to PQC certificates (ML-DSA/SLH-DSA)</td>
+            <td style="font-size:12px">Coordinate with CA for FIPS 204/205 issuance roadmap</td>
+          </tr>
+          <tr>
+            <td>7</td>
+            <td><span class="risk-badge risk-medium">MEDIUM</span></td>
+            <td>Notify users to regenerate SSH user keys to Ed25519/ECDSA P-384</td>
+            <td style="font-family:monospace;font-size:12px">ssh-keygen -t ed25519</td>
+          </tr>
+          <tr>
+            <td>8</td>
+            <td><span class="risk-badge risk-low">LOW</span></td>
+            <td>Build cryptographic agility into new system acquisitions</td>
+            <td style="font-size:12px">Mandate CNSA 2.0 in procurement contracts</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- Hardware / HSM -->
+  <div class="card">
+    <div class="card-header">&#128190; Hardware Security Modules &amp; TPM</div>
+    <div class="card-body">
+      <pre>{{ pqc_full_report.inventory.hardware.hsm_tpm | join('\n') if pqc_full_report.inventory.hardware.hsm_tpm else 'No HSM/TPM detected' }}</pre>
+    </div>
+  </div>
+
+</div>
+
+<footer>
+  <p>Generated by <strong>pqc_compliance</strong> Ansible Role &mdash; {{ pqc_full_report.metadata.generated_at }}</p>
+  <p style="margin-top:6px">
+    References:
+    <a href="https://www.nsa.gov/Press-Room/Press-Releases-Statements/Press-Release-View/Article/4662430/">NSA CNSA 2.0 Advisory</a> |
+    <a href="https://www.redhat.com/en/technologies/linux-platforms/enterprise-linux-10/post-quantum-cryptography">Red Hat PQC</a> |
+    NIST FIPS 203 | FIPS 204 | FIPS 205
+  </p>
+  <p style="margin-top:6px;color:#666">Compliance Framework: NSA CNSA 2.0 | December 2026 Cybersecurity Advisory</p>
+</footer>
+
+</body>
+</html>

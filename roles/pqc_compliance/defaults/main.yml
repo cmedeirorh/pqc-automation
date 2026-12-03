@@ -1,0 +1,149 @@
+---
+# Phase control - which phases to run
+pqc_run_inventory: true
+pqc_run_assessment: true
+pqc_run_remediation: true
+pqc_run_report: true
+
+# Remediation mode: dry_run (report only) or enforce (apply changes)
+pqc_mode: dry_run
+
+# Report settings
+pqc_report_dir: /var/log/pqc_compliance
+pqc_report_formats:
+  - json
+  - html
+pqc_report_timestamp: "{{ ansible_date_time.iso8601 }}"
+
+# CNSA 2.0 crypto policy target
+# Options: CNSA (RHEL 10+), FUTURE (RHEL 8/9 approximation), FIPS:OSPP
+pqc_target_crypto_policy: FUTURE
+pqc_crypto_policy_module: ""    # optional subpolicy module name
+
+# SSH hardening settings
+pqc_ssh_config_path: /etc/ssh/sshd_config.d/90-pqc-hardening.conf
+pqc_ssh_allowed_kex:
+  - mlkem768x25519-sha256           # FIPS 203 hybrid (RHEL 10+)
+  - sntrup761x25519-sha512@openssh.com  # Streamlined NTRU Prime hybrid
+  - curve25519-sha256               # classical fallback
+  - ecdh-sha2-nistp384              # CNSA 2.0 classical
+  - diffie-hellman-group16-sha512   # classical last resort
+pqc_ssh_allowed_ciphers:
+  - aes256-gcm@openssh.com
+  - chacha20-poly1305@openssh.com
+  - aes256-ctr
+pqc_ssh_allowed_macs:
+  - hmac-sha2-512-etm@openssh.com
+  - hmac-sha2-256-etm@openssh.com
+  - hmac-sha2-512
+pqc_ssh_allowed_host_key_algorithms:
+  - ssh-ed25519
+  - ecdsa-sha2-nistp384
+  - rsa-sha2-512
+  - rsa-sha2-256
+pqc_ssh_min_rsa_bits: 3072
+pqc_ssh_regenerate_weak_host_keys: false   # set true in enforce mode
+
+# TLS / OpenSSL settings
+pqc_min_tls_version: "1.2"          # 1.3 preferred
+pqc_enforce_tls13_only: false        # set true in enforce mode
+pqc_openssl_min_rsa_bits: 3072
+pqc_openssl_min_ec_bits: 384         # P-384 or higher
+pqc_deprecated_ciphers:
+  - RC4
+  - DES
+  - 3DES
+  - MD5
+  - SHA1
+  - EXPORT
+  - NULL
+  - aNULL
+  - eNULL
+
+# Certificate audit
+pqc_cert_scan_paths:
+  - /etc/pki
+  - /etc/ssl
+  - /etc/nginx
+  - /etc/httpd
+  - /etc/letsencrypt
+pqc_cert_min_days_valid: 30
+
+# Service hardening
+pqc_harden_sshd: true
+pqc_harden_httpd: true
+pqc_harden_nginx: true
+pqc_harden_postfix: true
+pqc_harden_vsftpd: false
+pqc_harden_cups: false
+
+# Java security hardening
+pqc_harden_java: false
+pqc_java_security_path: /etc/java/java-11-openjdk/security/java.security
+
+# Scan paths for hardcoded/embedded crypto config
+pqc_app_config_scan_paths:
+  - /etc
+  - /opt
+pqc_app_config_scan_extensions:
+  - "*.conf"
+  - "*.cfg"
+  - "*.ini"
+  - "*.xml"
+  - "*.properties"
+  - "*.json"
+  - "*.yaml"
+  - "*.yml"
+
+# Vulnerable algorithm patterns to scan for
+pqc_vulnerable_patterns:
+  - pattern: "RSA[^-]"
+    risk: high
+    description: "RSA usage detected"
+    cnsa_note: "RSA ≥3072 is transitional until 2030; migrate to ML-DSA"
+  - pattern: "(MD5|md5)"
+    risk: critical
+    description: "MD5 hash detected - broken"
+    cnsa_note: "MD5 is prohibited under CNSA 2.0"
+  - pattern: "(SHA-?1[^0-9]|sha1[^0-9])"
+    risk: high
+    description: "SHA-1 detected - deprecated"
+    cnsa_note: "SHA-1 is prohibited under CNSA 2.0; use SHA-384 or SHA-512"
+  - pattern: "(DES|3DES|RC4|RC2)"
+    risk: critical
+    description: "Broken symmetric cipher detected"
+    cnsa_note: "Prohibited under CNSA 2.0; use AES-256"
+  - pattern: "TLSv1\\.?[01]"
+    risk: high
+    description: "TLS 1.0 or 1.1 detected"
+    cnsa_note: "TLS < 1.2 prohibited; TLS 1.3 required for CNSA 2.0"
+  - pattern: "SSLv[23]"
+    risk: critical
+    description: "SSLv2/3 detected"
+    cnsa_note: "SSLv2/3 prohibited"
+  - pattern: "diffie-hellman-group(1|14)-"
+    risk: high
+    description: "Weak Diffie-Hellman group detected"
+    cnsa_note: "Groups 1 and 14 prohibited; use group 16+ or ML-KEM"
+
+# Packages that provide PQC support in RHEL
+pqc_required_packages:
+  - openssl
+  - openssl-libs
+  - crypto-policies
+  - crypto-policies-scripts
+  - nss
+  - nss-tools
+
+pqc_recommended_packages_rhel10:
+  - oqs-provider      # OQS (Open Quantum Safe) OpenSSL provider (RHEL 10)
+
+# Compliance framework references
+pqc_compliance_references:
+  nsa_advisory: "NSA CSA December 2026 - Immediate Actions Toward PQC"
+  cnsa_version: "2.0"
+  nist_standards:
+    - "FIPS 203 (ML-KEM / CRYSTALS-Kyber)"
+    - "FIPS 204 (ML-DSA / CRYSTALS-Dilithium)"
+    - "FIPS 205 (SLH-DSA / SPHINCS+)"
+  rhel_reference: "https://www.redhat.com/en/technologies/linux-platforms/enterprise-linux-10/post-quantum-cryptography"

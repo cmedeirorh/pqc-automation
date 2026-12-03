@@ -1,0 +1,52 @@
+---
+- name: Gather system facts
+  ansible.builtin.gather_facts:
+  when: not ansible_facts
+
+- name: Ensure report directory exists
+  ansible.builtin.file:
+    path: "{{ pqc_report_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0750"
+  when: pqc_run_report | bool
+
+- name: Phase 1 - Inventory cryptographic dependencies
+  ansible.builtin.include_tasks: 01_inventory_crypto.yml
+  when: pqc_run_inventory | bool
+
+- name: Phase 2 - Assess risk
+  ansible.builtin.include_tasks: 02_assess_risk.yml
+  when: pqc_run_assessment | bool
+
+- name: Phase 3a - Set system crypto policy
+  ansible.builtin.include_tasks: 03_crypto_policy.yml
+  when:
+    - pqc_run_remediation | bool
+    - pqc_mode == "enforce"
+
+- name: Phase 3b - Harden SSH
+  ansible.builtin.include_tasks: 04_ssh_hardening.yml
+  when:
+    - pqc_run_remediation | bool
+    - pqc_harden_sshd | bool
+
+- name: Phase 3c - Harden TLS / OpenSSL
+  ansible.builtin.include_tasks: 05_tls_openssl.yml
+  when:
+    - pqc_run_remediation | bool
+    - pqc_mode == "enforce"
+
+- name: Phase 3d - Audit certificates
+  ansible.builtin.include_tasks: 06_certificate_audit.yml
+
+- name: Phase 3e - Harden services
+  ansible.builtin.include_tasks: 07_service_hardening.yml
+  when:
+    - pqc_run_remediation | bool
+    - pqc_mode == "enforce"
+
+- name: Phase 4 - Generate compliance report
+  ansible.builtin.include_tasks: 08_generate_report.yml
+  when: pqc_run_report | bool

@@ -1,0 +1,15 @@
+---
+- name: PQC Compliance Assessment (Read-Only / Dry Run)
+  hosts: "{{ target_hosts | default('all') }}"
+  become: true
+  gather_facts: true
+
+  vars:
+    pqc_mode: dry_run
+    pqc_run_inventory: true
+    pqc_run_assessment: true
+    pqc_run_remediation: false
+    pqc_run_report: true
+
+  roles:
+    - pqc_compliance

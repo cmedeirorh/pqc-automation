@@ -1,0 +1,445 @@
+# pqc-automation
+
+Ansible automation for Post-Quantum Cryptography (PQC) compliance on Red Hat Enterprise Linux systems, aligned with the **NSA CNSA 2.0** standard and the **December 2026 NSA Cybersecurity Advisory** ("Immediate Actions to Push Toward Post-Quantum Cryptography").
+
+> **Why now?** On December 2, 2026, the NSA issued an advisory urging _immediate_ acceleration of PQC transitions for National Security Systems (NSS). New cryptographic discoveries by frontier quantum computing companies—combined with ongoing "Harvest Now, Decrypt Later" attacks—make delayed modernization a material security risk. Firmware and hardware roots of trust that ship without PQC support today become permanent liabilities.
+
+---
+
+## What this role does
+
+The `pqc_compliance` role implements a **three-phase compliance model**:
+
+```
+Inventory  →  Assess Risk  →  Triage & Implement
+```
+
+It then generates a full compliance report (JSON + HTML) covering every cryptographic dependency found on the system.
+
+### Phase 1 — Inventory
+
+Catalogs all quantum-vulnerable cryptography on each target host:
+
+- System crypto policy (`update-crypto-policies --show`) and FIPS mode status
+- OpenSSL and NSS library versions; OQS provider availability (RHEL 10+)
+- SSH host key types, bit sizes, and active daemon algorithm configuration
+- User `authorized_keys` key types across all accounts
+- TLS certificates — paths, signature algorithms, expiry dates
+- Running services with open TLS ports (httpd, nginx, postfix, dovecot, etc.)
+- Configuration file scan across `/etc` and `/opt` for banned algorithm strings: MD5, SHA-1, RC4, DES/3DES, TLSv1.0/1.1, SSLv2/3, weak DH groups
+- Hardware security modules (HSM), TPM devices, and PKCS#11 tokens
+- GPG/RPM signing keys and crypto-related packages installed
+
+Results are saved to `{{ pqc_report_dir }}/pqc_inventory_<hostname>.json`.
+
+### Phase 2 — Assess Risk
+
+Scores every finding against CNSA 2.0 requirements:
+
+| Severity | Score | Action |
+|---|---|---|
+| Critical | 10 pts | Immediate remediation |
+| High | 7 pts | Remediate within 30 days |
+| Medium | 4 pts | Remediate within 90 days |
+| Low | 1 pt | Monitor and plan transition |
+
+The role computes a weighted aggregate score and prints a summary table at the end of the run.
+
+### Phase 3 — Remediate
+
+Applied only when `pqc_mode: enforce` is set (default is `dry_run`):
+
+| Task file | What it enforces |
+|---|---|
+| `03_crypto_policy.yml` | Sets `update-crypto-policies --set FUTURE` (or `CNSA` on RHEL 10) |
+| `04_ssh_hardening.yml` | Deploys PQC-hybrid KEX SSH drop-in config; ensures Ed25519 host key exists; optionally regenerates weak RSA keys |
+| `05_tls_openssl.yml` | Writes CNSA 2.0 OpenSSL config snippet; installs OQS provider on RHEL 10+; enforces TLS 1.2+ |
+| `06_certificate_audit.yml` | Audits all found certificates for algorithm and expiry; flags vulnerable/expiring certs |
+| `07_service_hardening.yml` | Applies CNSA 2.0 cipher suites to httpd (`ssl.conf`), nginx (`conf.d`), and postfix (`main.cf`) |
+
+### Phase 4 — Report
+
+Generates two report files in `{{ pqc_report_dir }}` (default `/var/log/pqc_compliance/`):
+
+- **JSON** — machine-readable full report with inventory, findings, and compliance checklist
+- **HTML** — Red Hat branded report with executive summary, SSH analysis, certificate inventory table, color-coded risk findings, CNSA 2.0 compliance checklist, and prioritized remediation actions
+
+---
+
+## Requirements
+
+| Requirement | Detail |
+|---|---|
+| Ansible | 2.15 or later |
+| Target OS | RHEL 8, 9, or 10 (Rocky/AlmaLinux 8/9 also work) |
+| Become | `become: true` required (most tasks need root) |
+| Packages | `crypto-policies-scripts`, `openssl`, `nss-tools` — installed automatically by the role |
+| RHEL 10 | `oqs-provider` package installed automatically for ML-KEM/ML-DSA support |
+
+No external Ansible collections are required. All tasks use `ansible.builtin.*` modules only.
+
+---
+
+## Repository layout
+
+```
+pqc-automation/
+├── inventory/
+│   └── example_inventory.yml       # Sample inventory with RHEL 8/9 and RHEL 10 groups
+├── playbooks/
+│   ├── pqc_assessment.yml          # Read-only assessment (dry_run, no changes)
+│   └── pqc_remediation.yml         # Full enforcement with pre-flight checks
+└── roles/
+    └── pqc_compliance/
+        ├── defaults/main.yml       # All tunable variables (see Variable Reference below)
+        ├── vars/main.yml           # Internal algorithm maps and CNSA 2.0 OID tables
+        ├── meta/main.yml           # Galaxy metadata
+        ├── handlers/main.yml       # Service restart handlers
+        ├── tasks/
+        │   ├── main.yml            # Phase orchestrator
+        │   ├── 01_inventory_crypto.yml
+        │   ├── 02_assess_risk.yml
+        │   ├── 03_crypto_policy.yml
+        │   ├── 04_ssh_hardening.yml
+        │   ├── 05_tls_openssl.yml
+        │   ├── 06_certificate_audit.yml
+        │   ├── 07_service_hardening.yml
+        │   └── 08_generate_report.yml
+        └── templates/
+            ├── sshd_pqc_hardening.conf.j2   # SSH drop-in config
+            └── pqc_report.html.j2            # HTML compliance report
+```
+
+---
+
+## Quick start
+
+### 1. Clone and configure inventory
+
+```bash
+git clone <this-repo>
+cd pqc-automation
+```
+
+Edit `inventory/example_inventory.yml` with your target hosts:
+
+```yaml
+all:
+  children:
+    rhel_servers:
+      hosts:
+        my-server-01:
+          ansible_host: 192.168.1.10
+      vars:
+        ansible_user: ansible
+        ansible_become: true
+```
+
+### 2. Run the assessment (read-only, no changes)
+
+```bash
+ansible-playbook playbooks/pqc_assessment.yml \
+  -i inventory/example_inventory.yml
+```
+
+This runs all four phases but **makes zero changes** to the target hosts (`pqc_mode: dry_run`). Reports are written to `/var/log/pqc_compliance/` on each target host.
+
+### 3. Review the report
+
+Copy the HTML report from the target host and open it in a browser:
+
+```bash
+scp ansible@my-server-01:/var/log/pqc_compliance/pqc_report_my-server-01_$(date +%Y-%m-%d).html .
+open pqc_report_my-server-01_*.html
+```
+
+Or read the JSON report directly:
+
+```bash
+ssh ansible@my-server-01 cat /var/log/pqc_compliance/pqc_report_my-server-01_$(date +%Y-%m-%d).json | python3 -m json.tool | less
+```
+
+### 4. Apply remediation
+
+After reviewing the report and deciding to enforce changes:
+
+```bash
+ansible-playbook playbooks/pqc_remediation.yml \
+  -i inventory/example_inventory.yml
+```
+
+The remediation playbook includes:
+- Pre-flight assertion that the target is RHEL 8+ 
+- A rollback timestamp fact for reference
+- Post-task guidance on rollback if SSH connectivity is lost
+
+> **SSH warning:** The SSH hardening task writes a drop-in config to `/etc/ssh/sshd_config.d/90-pqc-hardening.conf` and reloads `sshd`. If you are connecting with a key type that gets restricted (e.g., RSA-1024), ensure you have an Ed25519 key or RSA-3072+ key in `authorized_keys` before running enforce mode.
+
+---
+
+## Usage patterns
+
+### Assessment only — no enforcement
+
+```bash
+ansible-playbook playbooks/pqc_assessment.yml \
+  -i inventory/example_inventory.yml
+```
+
+### Enforce on a single host
+
+```bash
+ansible-playbook playbooks/pqc_remediation.yml \
+  -i inventory/example_inventory.yml \
+  --limit my-server-01
+```
+
+### Enforce with custom crypto policy (RHEL 10 / CNSA)
+
+```bash
+ansible-playbook playbooks/pqc_remediation.yml \
+  -i inventory/example_inventory.yml \
+  -e pqc_target_crypto_policy=CNSA
+```
+
+### Skip SSH hardening (apply only crypto policy + TLS)
+
+```bash
+ansible-playbook playbooks/pqc_remediation.yml \
+  -i inventory/example_inventory.yml \
+  -e pqc_harden_sshd=false
+```
+
+### Regenerate weak SSH host keys (opt-in)
+
+```bash
+ansible-playbook playbooks/pqc_remediation.yml \
+  -i inventory/example_inventory.yml \
+  -e pqc_ssh_regenerate_weak_host_keys=true
+```
+
+### Run inventory + report only (skip remediation phases)
+
+```yaml
+# In your playbook or group_vars:
+pqc_run_remediation: false
+pqc_run_report: true
+```
+
+### Use as a role in your own playbook
+
+```yaml
+- name: PQC Compliance
+  hosts: all
+  become: true
+  roles:
+    - role: pqc_compliance
+      vars:
+        pqc_mode: enforce
+        pqc_target_crypto_policy: FUTURE
+        pqc_harden_sshd: true
+        pqc_harden_httpd: true
+        pqc_ssh_regenerate_weak_host_keys: true
+```
+
+---
+
+## Variable reference
+
+All variables are defined in `roles/pqc_compliance/defaults/main.yml` and can be overridden at any Ansible precedence level.
+
+### Phase control
+
+| Variable | Default | Description |
+|---|---|---|
+| `pqc_mode` | `dry_run` | `dry_run` = inventory and report only; `enforce` = apply all changes |
+| `pqc_run_inventory` | `true` | Run Phase 1 (crypto inventory) |
+| `pqc_run_assessment` | `true` | Run Phase 2 (risk assessment) |
+| `pqc_run_remediation` | `true` | Run Phase 3 (remediation tasks) |
+| `pqc_run_report` | `true` | Run Phase 4 (generate reports) |
+
+### Report settings
+
+| Variable | Default | Description |
+|---|---|---|
+| `pqc_report_dir` | `/var/log/pqc_compliance` | Directory for report output on target hosts |
+| `pqc_report_formats` | `[json, html]` | Report formats to generate |
+
+### Crypto policy
+
+| Variable | Default | Description |
+|---|---|---|
+| `pqc_target_crypto_policy` | `FUTURE` | Target crypto policy. Use `CNSA` on RHEL 10, `FUTURE` on RHEL 8/9 |
+| `pqc_crypto_policy_module` | `""` | Optional subpolicy module (e.g., `NO-SHA1`) |
+
+### SSH hardening
+
+| Variable | Default | Description |
+|---|---|---|
+| `pqc_harden_sshd` | `true` | Apply SSH hardening config |
+| `pqc_ssh_config_path` | `/etc/ssh/sshd_config.d/90-pqc-hardening.conf` | Drop-in config path |
+| `pqc_ssh_allowed_kex` | ML-KEM hybrid + classical fallbacks | KEX algorithms written to drop-in config |
+| `pqc_ssh_allowed_ciphers` | AES-256-GCM, ChaCha20, AES-256-CTR | Cipher suite |
+| `pqc_ssh_allowed_macs` | HMAC-SHA2-512-ETM, HMAC-SHA2-256-ETM, HMAC-SHA2-512 | MAC algorithms |
+| `pqc_ssh_min_rsa_bits` | `3072` | Minimum RSA host key size; keys below this are flagged |
+| `pqc_ssh_regenerate_weak_host_keys` | `false` | Set `true` to automatically regenerate RSA keys below minimum size |
+
+Default SSH KEX algorithm list (in preference order):
+
+```
+mlkem768x25519-sha256           # FIPS 203 hybrid (RHEL 10+)
+sntrup761x25519-sha512@openssh.com  # Streamlined NTRU Prime hybrid
+curve25519-sha256               # classical fallback
+ecdh-sha2-nistp384              # CNSA 2.0 classical (P-384)
+diffie-hellman-group16-sha512   # classical last resort (DH group 16)
+```
+
+### TLS / OpenSSL
+
+| Variable | Default | Description |
+|---|---|---|
+| `pqc_min_tls_version` | `1.2` | Minimum TLS version |
+| `pqc_enforce_tls13_only` | `false` | Restrict to TLS 1.3 only |
+| `pqc_openssl_min_rsa_bits` | `3072` | Minimum RSA key size for TLS |
+| `pqc_openssl_min_ec_bits` | `384` | Minimum EC key size (P-384 or higher) |
+
+### Certificate audit
+
+| Variable | Default | Description |
+|---|---|---|
+| `pqc_cert_scan_paths` | `/etc/pki`, `/etc/ssl`, `/etc/nginx`, `/etc/httpd`, `/etc/letsencrypt` | Directories to scan for `.crt`, `.pem`, `.cer` files |
+| `pqc_cert_min_days_valid` | `30` | Certificates with fewer days until expiry are flagged |
+
+### Service hardening
+
+| Variable | Default | Description |
+|---|---|---|
+| `pqc_harden_httpd` | `true` | Apply CNSA 2.0 cipher suites to Apache httpd `ssl.conf` |
+| `pqc_harden_nginx` | `true` | Write `/etc/nginx/conf.d/pqc-ssl-hardening.conf` |
+| `pqc_harden_postfix` | `true` | Update `main.cf` TLS settings |
+| `pqc_harden_java` | `false` | Harden `java.security` (opt-in) |
+| `pqc_java_security_path` | `/etc/java/java-11-openjdk/security/java.security` | Java security file path |
+
+### Config file scanning
+
+| Variable | Default | Description |
+|---|---|---|
+| `pqc_app_config_scan_paths` | `/etc`, `/opt` | Directories to scan for vulnerable algorithm strings |
+| `pqc_app_config_scan_extensions` | `*.conf`, `*.cfg`, `*.ini`, `*.xml`, `*.properties`, `*.json`, `*.yaml`, `*.yml` | File types to scan |
+| `pqc_vulnerable_patterns` | 7 patterns (MD5, SHA-1, RC4, DES, TLSv1.0/1.1, SSLv2/3, weak DH) | Regex patterns flagged as CNSA 2.0 violations |
+
+---
+
+## RHEL version notes
+
+### RHEL 8 and RHEL 9
+
+- Use `pqc_target_crypto_policy: FUTURE` — this removes SHA-1, disables TLS 1.0/1.1, requires 2048-bit+ DH groups, and enforces AES-256
+- PQC-hybrid SSH KEX (`mlkem768x25519`) requires OpenSSH 9.0+; check your version first with `ssh -V`
+- OQS provider is not available; ML-KEM/ML-DSA in TLS requires RHEL 10 or a custom build
+
+### RHEL 10
+
+- Use `pqc_target_crypto_policy: CNSA` for full CNSA 2.0 enforcement
+- The role automatically installs `oqs-provider` for ML-KEM, ML-DSA, and SLH-DSA support in OpenSSL
+- SSH supports `mlkem768x25519-sha256` natively via OpenSSH 9.6+
+
+---
+
+## CNSA 2.0 algorithm requirements
+
+| Use case | Required algorithm | NIST standard |
+|---|---|---|
+| Symmetric encryption | AES-256 | FIPS 197 |
+| Hashing | SHA-384 or SHA-512 | FIPS 180-4 |
+| Key exchange | ML-KEM-768 or ML-KEM-1024 (hybrid during transition) | FIPS 203 |
+| Digital signatures | ML-DSA-65 or ML-DSA-87 | FIPS 204 |
+| Stateless signatures | SLH-DSA-SHA2-128s or stronger | FIPS 205 |
+
+**Transitional period (through ~2030):**
+- RSA ≥ 3072 bits acceptable for signatures
+- ECDH P-384 acceptable for key exchange
+- ECDSA P-384 acceptable for signatures
+
+**Prohibited under CNSA 2.0:**
+- MD5, SHA-1 (all uses)
+- RC4, DES, 3DES
+- SSLv2, SSLv3, TLS 1.0, TLS 1.1
+- RSA < 3072 bits
+- DH groups 1 and 14
+
+---
+
+## Report output
+
+After each run, two files are created in `{{ pqc_report_dir }}` on each target host:
+
+```
+/var/log/pqc_compliance/
+├── pqc_inventory_<hostname>.json           # Raw inventory (Phase 1 output)
+├── pqc_report_<hostname>_<date>.json       # Full assessment + findings
+└── pqc_report_<hostname>_<date>.html       # Formatted HTML report
+```
+
+The HTML report includes:
+
+- **Executive Summary** — risk level badge (Critical/High/Medium/Low), risk score, finding counts
+- **System Information** — OS, kernel, crypto policy status, FIPS mode, OQS provider availability
+- **OpenSSL & Libraries** — version details, installed crypto packages
+- **SSH Analysis** — host key table with PQC-readiness indicators, active daemon config
+- **TLS Certificate Inventory** — table of all certificates with algorithm and expiry status
+- **Risk Findings** — color-coded table with CNSA 2.0 rationale and remediation steps per finding
+- **CNSA 2.0 Compliance Checklist** — pass/fail/review for each CNSA 2.0 control
+- **Priority Remediation Actions** — numbered table of actions sorted by severity
+- **HSM/TPM** — detected hardware security modules and TPM devices
+
+---
+
+## Rollback
+
+If a change causes an issue, here are the manual rollback steps:
+
+**Crypto policy:**
+```bash
+update-crypto-policies --set DEFAULT
+```
+
+**SSH hardening:**
+```bash
+rm /etc/ssh/sshd_config.d/90-pqc-hardening.conf
+systemctl reload sshd
+```
+
+**nginx:**
+```bash
+rm /etc/nginx/conf.d/pqc-ssl-hardening.conf
+systemctl reload nginx
+```
+
+**httpd / postfix:** Restore from the `.bak` backup files the role creates automatically (the `backup: true` option is set on all file modifications):
+```bash
+# Example — find and restore the most recent backup
+ls -lt /etc/httpd/conf.d/ssl.conf*
+cp /etc/httpd/conf.d/ssl.conf.YYYY-MM-DD@HH:MM:SS~ /etc/httpd/conf.d/ssl.conf
+systemctl reload httpd
+```
+
+---
+
+## Compliance references
+
+| Document | Link |
+|---|---|
+| NSA December 2026 Advisory | https://www.nsa.gov/Press-Room/Press-Releases-Statements/Press-Release-View/Article/4662430/ |
+| NSA CSA: Immediate Actions Toward PQC | https://media.defense.gov/2026/Dec/01/2004039413/-1/-1/0/CSA_Immediate_Actions_Push_Toward_PQC.PDF |
+| Red Hat RHEL 10 PQC | https://www.redhat.com/en/technologies/linux-platforms/enterprise-linux-10/post-quantum-cryptography |
+| Red Hat PQC Blog | https://www.redhat.com/en/blog/how-red-hat-integrating-post-quantum-cryptography-our-products |
+| NIST FIPS 203 (ML-KEM) | https://csrc.nist.gov/pubs/fips/203/final |
+| NIST FIPS 204 (ML-DSA) | https://csrc.nist.gov/pubs/fips/204/final |
+| NIST FIPS 205 (SLH-DSA) | https://csrc.nist.gov/pubs/fips/205/final |
+
+---
+
+## License
+
+Apache 2.0 — see [LICENSE](LICENSE).

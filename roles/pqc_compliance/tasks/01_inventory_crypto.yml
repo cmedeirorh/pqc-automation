@@ -1,0 +1,253 @@
+---
+# ============================================================
+# Phase 1: Inventory Cryptographic Dependencies
+# NSA Advisory: "Catalog all quantum-vulnerable public-key
+# algorithms, digital signatures, and firmware validation mechanisms"
+# ============================================================
+
+- name: Inventory | Get OS and version facts
+  ansible.builtin.set_fact:
+    pqc_os_info:
+      distribution: "{{ ansible_distribution }}"
+      version: "{{ ansible_distribution_version }}"
+      major_version: "{{ ansible_distribution_major_version }}"
+      kernel: "{{ ansible_kernel }}"
+      architecture: "{{ ansible_architecture }}"
+      fqdn: "{{ ansible_fqdn }}"
+
+- name: Inventory | Check current crypto policy
+  ansible.builtin.command:
+    cmd: update-crypto-policies --show
+  register: pqc_current_policy_raw
+  changed_when: false
+  failed_when: false
+
+- name: Inventory | Set current crypto policy fact
+  ansible.builtin.set_fact:
+    pqc_current_crypto_policy: "{{ pqc_current_policy_raw.stdout | trim }}"
+
+- name: Inventory | Check FIPS mode status
+  ansible.builtin.command:
+    cmd: fips-mode-setup --check
+  register: pqc_fips_check_raw
+  changed_when: false
+  failed_when: false
+
+- name: Inventory | Set FIPS mode fact
+  ansible.builtin.set_fact:
+    pqc_fips_enabled: "{{ 'enabled' in pqc_fips_check_raw.stdout | lower }}"
+
+- name: Inventory | Get OpenSSL version and capabilities
+  ansible.builtin.command:
+    cmd: openssl version -a
+  register: pqc_openssl_version_raw
+  changed_when: false
+  failed_when: false
+
+- name: Inventory | Get OpenSSL supported ciphers
+  ansible.builtin.shell:
+    cmd: openssl ciphers -v 'ALL:COMPLEMENTOFALL' 2>/dev/null | awk '{print $1}' | sort -u
+  register: pqc_openssl_ciphers_raw
+  changed_when: false
+  failed_when: false
+
+- name: Inventory | Check if OQS provider is available (RHEL 10+)
+  ansible.builtin.command:
+    cmd: openssl list -providers
+  register: pqc_oqs_provider_raw
+  changed_when: false
+  failed_when: false
+
+- name: Inventory | Get NSS version
+  ansible.builtin.shell:
+    cmd: rpm -q --queryformat '%{VERSION}' nss 2>/dev/null || echo "not_installed"
+  register: pqc_nss_version_raw
+  changed_when: false
+
+- name: Inventory | Scan SSH host keys
+  ansible.builtin.find:
+    paths: /etc/ssh
+    patterns: "ssh_host_*_key.pub"
+    file_type: file
+  register: pqc_ssh_host_key_files
+
+- name: Inventory | Get SSH host key details
+  ansible.builtin.shell:
+    cmd: "ssh-keygen -l -f {{ item.path }} 2>/dev/null"
+  loop: "{{ pqc_ssh_host_key_files.files }}"
+  register: pqc_ssh_host_key_details_raw
+  changed_when: false
+  failed_when: false
+
+- name: Inventory | Parse SSH host key details
+  ansible.builtin.set_fact:
+    pqc_ssh_host_keys: "{{ pqc_ssh_host_keys | default([]) + [{'path': item.item.path, 'details': item.stdout}] }}"
+  loop: "{{ pqc_ssh_host_key_details_raw.results }}"
+  when: item.rc == 0
+
+- name: Inventory | Get current SSH daemon configuration
+  ansible.builtin.shell:
+    cmd: sshd -T 2>/dev/null | grep -E '^(kexalgorithms|ciphers|macs|hostkeyalgorithms|pubkeyacceptedalgorithms)' || true
+  register: pqc_sshd_active_config_raw
+  changed_when: false
+  failed_when: false
+
+- name: Inventory | Collect SSH authorized_keys from all users
+  ansible.builtin.shell:
+    cmd: |
+      find /home /root -name authorized_keys -readable 2>/dev/null | while read f; do
+        while IFS= read -r line; do
+          [[ "$line" =~ ^# ]] && continue
+          [[ -z "$line" ]] && continue
+          type=$(echo "$line" | awk '{print $1}')
+          echo "$f:$type"
+        done < "$f"
+      done
+  register: pqc_authorized_keys_raw
+  changed_when: false
+  failed_when: false
+
+- name: Inventory | Scan for TLS certificates
+  ansible.builtin.find:
+    paths: "{{ pqc_cert_scan_paths }}"
+    patterns:
+      - "*.crt"
+      - "*.pem"
+      - "*.cer"
+      - "*.cert"
+    recurse: true
+    file_type: file
+  register: pqc_cert_files_found
+  failed_when: false
+
+- name: Inventory | Analyze TLS certificates
+  ansible.builtin.shell:
+    cmd: |
+      openssl x509 -in "{{ item.path }}" -noout \
+        -subject -issuer -dates -pubkey -text 2>/dev/null | \
+        grep -E '(Subject:|Issuer:|Not Before|Not After|Public Key Algorithm|RSA Public-Key|Public-Key:|Signature Algorithm)' | \
+        head -20
+  loop: "{{ pqc_cert_files_found.files | default([]) }}"
+  register: pqc_cert_analysis_raw
+  changed_when: false
+  failed_when: false
+
+- name: Inventory | Scan running services with open TLS ports
+  ansible.builtin.shell:
+    cmd: |
+      ss -tlnp 2>/dev/null | awk 'NR>1 {print $4}' | sort -u
+  register: pqc_tls_ports_raw
+  changed_when: false
+  failed_when: false
+
+- name: Inventory | Check services using TLS
+  ansible.builtin.shell:
+    cmd: |
+      systemctl list-units --type=service --state=running --no-pager --no-legend 2>/dev/null | \
+        grep -E '(httpd|nginx|postfix|vsftpd|dovecot|cups|ldap|389|dirsrv|haproxy|openvpn)' | \
+        awk '{print $1}'
+  register: pqc_tls_services_raw
+  changed_when: false
+  failed_when: false
+
+- name: Inventory | Scan config files for quantum-vulnerable patterns
+  ansible.builtin.shell:
+    cmd: |
+      pattern="{{ item.pattern }}"
+      result=""
+      while IFS= read -r -d '' file; do
+        matches=$(grep -nE "$pattern" "$file" 2>/dev/null | head -5)
+        if [[ -n "$matches" ]]; then
+          result="$result\nFILE:$file\n$matches"
+        fi
+      done < <(find {{ pqc_app_config_scan_paths | join(' ') }} \
+        \( {{ pqc_app_config_scan_extensions | map('regex_replace', '^(.*)$', '-name "\1"') | join(' -o ') }} \) \
+        -not -path '*/proc/*' -not -path '*/sys/*' -not -path '*/.git/*' \
+        -type f -print0 2>/dev/null | head -c 1048576)
+      echo -e "$result"
+  loop: "{{ pqc_vulnerable_patterns }}"
+  register: pqc_config_scan_raw
+  changed_when: false
+  failed_when: false
+
+- name: Inventory | Check Java security configuration
+  ansible.builtin.shell:
+    cmd: |
+      find /usr/lib/jvm /etc/java /usr/java 2>/dev/null \
+        -name java.security -type f | head -5
+  register: pqc_java_security_files_raw
+  changed_when: false
+  failed_when: false
+
+- name: Inventory | Check GPG keys
+  ansible.builtin.shell:
+    cmd: |
+      rpm --import /dev/null 2>/dev/null
+      gpg --list-keys --with-colons 2>/dev/null | grep -E '^(pub|uid)' | head -30 || true
+      rpm -q gpg-pubkey --queryformat '%{SUMMARY}\n' 2>/dev/null | head -20 || true
+  register: pqc_gpg_keys_raw
+  changed_when: false
+  failed_when: false
+
+- name: Inventory | Check crypto-related packages installed
+  ansible.builtin.shell:
+    cmd: |
+      rpm -qa --queryformat '%{NAME}-%{VERSION}\n' 2>/dev/null | \
+        grep -E '(openssl|nss|gnutls|libgcrypt|nettle|krb5|libssh|liboqs|oqs)' | \
+        sort
+  register: pqc_crypto_packages_raw
+  changed_when: false
+  failed_when: false
+
+- name: Inventory | Detect hardware security modules (HSM/TPM)
+  ansible.builtin.shell:
+    cmd: |
+      echo "TPM:"
+      ls /dev/tpm* 2>/dev/null && cat /sys/class/tpm/*/device/description 2>/dev/null || echo "none"
+      echo "PKCS11:"
+      p11-kit list-modules 2>/dev/null | grep -E '^(module|path)' | head -10 || echo "none"
+      echo "Smart cards:"
+      opensc-tool --list-readers 2>/dev/null | head -5 || echo "none"
+  register: pqc_hsm_tpm_raw
+  changed_when: false
+  failed_when: false
+
+- name: Inventory | Consolidate inventory results
+  ansible.builtin.set_fact:
+    pqc_inventory:
+      timestamp: "{{ ansible_date_time.iso8601 }}"
+      host: "{{ ansible_fqdn }}"
+      os: "{{ pqc_os_info }}"
+      crypto_policy:
+        current: "{{ pqc_current_crypto_policy }}"
+        fips_enabled: "{{ pqc_fips_enabled }}"
+      openssl:
+        version: "{{ pqc_openssl_version_raw.stdout_lines | default([]) }}"
+        oqs_provider: "{{ 'oqsprovider' in (pqc_oqs_provider_raw.stdout | default('')) }}"
+      nss:
+        version: "{{ pqc_nss_version_raw.stdout | trim }}"
+      ssh:
+        host_keys: "{{ pqc_ssh_host_keys | default([]) }}"
+        active_config: "{{ pqc_sshd_active_config_raw.stdout_lines | default([]) }}"
+        authorized_keys_summary: "{{ pqc_authorized_keys_raw.stdout_lines | default([]) }}"
+      certificates:
+        files_found: "{{ pqc_cert_files_found.files | default([]) | map(attribute='path') | list }}"
+        count: "{{ pqc_cert_files_found.matched | default(0) }}"
+      services:
+        listening_ports: "{{ pqc_tls_ports_raw.stdout_lines | default([]) }}"
+        tls_services: "{{ pqc_tls_services_raw.stdout_lines | default([]) }}"
+      config_scan:
+        results: "{{ pqc_config_scan_raw.results | default([]) | selectattr('stdout', 'ne', '') | map(attribute='stdout') | list }}"
+      packages:
+        crypto_related: "{{ pqc_crypto_packages_raw.stdout_lines | default([]) }}"
+      hardware:
+        hsm_tpm: "{{ pqc_hsm_tpm_raw.stdout_lines | default([]) }}"
+
+- name: Inventory | Save inventory to file
+  ansible.builtin.copy:
+    content: "{{ pqc_inventory | to_nice_json }}"
+    dest: "{{ pqc_report_dir }}/pqc_inventory_{{ ansible_hostname }}.json"
+    owner: root
+    group: root
+    mode: "0640"
+  when: pqc_run_report | bool

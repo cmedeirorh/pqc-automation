@@ -1,0 +1,42 @@
+---
+# ============================================================
+# Phase 3a: Enforce System-Wide Crypto Policy
+# ============================================================
+
+- name: Crypto Policy | Check current policy
+  ansible.builtin.command:
+    cmd: update-crypto-policies --show
+  register: pqc_policy_before
+  changed_when: false
+
+- name: Crypto Policy | Display current policy
+  ansible.builtin.debug:
+    msg: "Current crypto policy: {{ pqc_policy_before.stdout | trim }}"
+
+- name: Crypto Policy | Ensure crypto-policies-scripts is installed
+  ansible.builtin.package:
+    name: crypto-policies-scripts
+    state: present
+
+- name: Crypto Policy | Set target crypto policy
+  ansible.builtin.command:
+    cmd: "update-crypto-policies --set {{ pqc_target_crypto_policy }}{% if pqc_crypto_policy_module %}:{{ pqc_crypto_policy_module }}{% endif %}"
+  register: pqc_policy_set_result
+  changed_when: pqc_policy_before.stdout | trim != pqc_target_crypto_policy
+  when: pqc_policy_before.stdout | trim != pqc_target_crypto_policy
+  notify: apply crypto policy
+
+- name: Crypto Policy | Verify policy was applied
+  ansible.builtin.command:
+    cmd: update-crypto-policies --show
+  register: pqc_policy_after
+  changed_when: false
+
+- name: Crypto Policy | Confirm policy enforcement
+  ansible.builtin.debug:
+    msg: "Crypto policy successfully set to: {{ pqc_policy_after.stdout | trim }}"
+
+- name: Crypto Policy | Check if reboot is needed (FIPS mode change)
+  ansible.builtin.debug:
+    msg: "NOTE: If enabling FIPS mode, a system reboot is required."
+  when: "'FIPS' in pqc_target_crypto_policy"

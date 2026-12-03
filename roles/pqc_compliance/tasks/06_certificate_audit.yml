@@ -1,0 +1,67 @@
+---
+# ============================================================
+# Phase 3d: TLS Certificate Audit
+# Detailed analysis of installed certificates
+# ============================================================
+
+- name: Cert Audit | Analyze each found certificate
+  ansible.builtin.shell:
+    cmd: |
+      file="{{ item.path }}"
+      # Check if it's really a certificate
+      if ! openssl x509 -in "$file" -noout 2>/dev/null; then
+        echo "NOT_CERT:$file"
+        exit 0
+      fi
+
+      subject=$(openssl x509 -in "$file" -noout -subject 2>/dev/null | sed 's/subject= *//')
+      issuer=$(openssl x509 -in "$file" -noout -issuer 2>/dev/null | sed 's/issuer= *//')
+      not_after=$(openssl x509 -in "$file" -noout -enddate 2>/dev/null | cut -d= -f2)
+      sig_alg=$(openssl x509 -in "$file" -noout -text 2>/dev/null | grep 'Signature Algorithm' | head -1 | awk '{print $NF}')
+      pub_key=$(openssl x509 -in "$file" -noout -text 2>/dev/null | grep -E '(Public Key Algorithm|Public-Key:)' | head -2)
+      days_left=$(openssl x509 -in "$file" -noout -checkend 0 2>/dev/null && \
+        echo $(( ( $(date -d "$(openssl x509 -in "$file" -noout -enddate 2>/dev/null | cut -d= -f2)" +%s) - $(date +%s) ) / 86400 )) || echo "EXPIRED")
+
+      echo "FILE:$file"
+      echo "SUBJECT:$subject"
+      echo "ISSUER:$issuer"
+      echo "NOT_AFTER:$not_after"
+      echo "DAYS_LEFT:$days_left"
+      echo "SIG_ALG:$sig_alg"
+      echo "PUB_KEY:$pub_key"
+      echo "---"
+  loop: "{{ pqc_cert_files_found.files | default([]) | list }}"
+  register: pqc_cert_audit_results
+  changed_when: false
+  failed_when: false
+
+- name: Cert Audit | Build certificate inventory
+  ansible.builtin.set_fact:
+    pqc_certificate_inventory: "{{ pqc_certificate_inventory | default([]) + [{'path': item.item.path, 'analysis': item.stdout}] }}"
+  loop: "{{ pqc_cert_audit_results.results | default([]) }}"
+  when:
+    - item.rc == 0
+    - "'NOT_CERT' not in item.stdout"
+
+- name: Cert Audit | Identify expiring certificates
+  ansible.builtin.set_fact:
+    pqc_expiring_certs: "{{ pqc_expiring_certs | default([]) + [item.item.path] }}"
+  loop: "{{ pqc_cert_audit_results.results | default([]) }}"
+  when:
+    - item.stdout is defined
+    - item.stdout | regex_search('DAYS_LEFT:([0-9]+)') is not none
+    - (item.stdout | regex_search('DAYS_LEFT:([0-9]+)', '\\1') | first | int) < (pqc_cert_min_days_valid | int)
+
+- name: Cert Audit | Report expiring certificates
+  ansible.builtin.debug:
+    msg: "WARNING: Certificate expiring within {{ pqc_cert_min_days_valid }} days: {{ item }}"
+  loop: "{{ pqc_expiring_certs | default([]) }}"
+  when: pqc_expiring_certs is defined
+
+- name: Cert Audit | Identify quantum-vulnerable certificates
+  ansible.builtin.set_fact:
+    pqc_vulnerable_certs: "{{ pqc_vulnerable_certs | default([]) + [item.item.path] }}"
+  loop: "{{ pqc_cert_audit_results.results | default([]) }}"
+  when:
+    - item.stdout is defined
+    - item.stdout | regex_search('SIG_ALG:(sha1WithRSAEncryption|sha256WithRSAEncryption|sha384WithRSAEncryption|ecdsa-with|md5)', ignorecase=True) is not none

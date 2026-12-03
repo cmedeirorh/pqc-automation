@@ -1,0 +1,39 @@
+---
+- name: PQC Compliance Remediation (Enforce Mode)
+  hosts: "{{ target_hosts | default('all') }}"
+  become: true
+  gather_facts: true
+
+  vars:
+    pqc_mode: enforce
+    pqc_run_inventory: true
+    pqc_run_assessment: true
+    pqc_run_remediation: true
+    pqc_run_report: true
+    pqc_ssh_regenerate_weak_host_keys: true
+    pqc_target_crypto_policy: FUTURE
+
+  pre_tasks:
+    - name: Verify target is RHEL 8, 9, or 10
+      ansible.builtin.assert:
+        that:
+          - ansible_os_family == "RedHat"
+          - ansible_distribution_major_version | int >= 8
+        fail_msg: "This playbook requires RHEL 8, 9, or 10"
+        success_msg: "Target OS verified: {{ ansible_distribution }} {{ ansible_distribution_version }}"
+
+    - name: Create rollback checkpoint timestamp
+      ansible.builtin.set_fact:
+        pqc_rollback_timestamp: "{{ ansible_date_time.epoch }}"
+
+  roles:
+    - pqc_compliance
+
+  post_tasks:
+    - name: Display remediation complete message
+      ansible.builtin.debug:
+        msg:
+          - "PQC remediation complete on {{ ansible_fqdn }}"
+          - "Review reports in /var/log/pqc_compliance/"
+          - "If SSH connectivity is lost, check {{ pqc_ssh_config_path }}"
+          - "To rollback: update-crypto-policies --set DEFAULT"

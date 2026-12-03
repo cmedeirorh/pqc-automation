@@ -1,0 +1,89 @@
+---
+# Internal algorithm classification maps (not meant to be overridden)
+
+pqc_quantum_vulnerable_key_types:
+  - RSA
+  - DSA
+  - DH
+  - ECDSA
+  - ECDH
+  - EC
+
+pqc_quantum_safe_key_types:
+  - ED25519
+  - ML-KEM
+  - ML-DSA
+  - SLH-DSA
+  - KYBER
+  - DILITHIUM
+  - SPHINCS
+
+pqc_deprecated_ssh_kex:
+  - diffie-hellman-group1-sha1
+  - diffie-hellman-group14-sha1
+  - diffie-hellman-group14-sha256
+
+pqc_deprecated_ssh_ciphers:
+  - 3des-cbc
+  - aes128-cbc
+  - aes192-cbc
+  - aes256-cbc
+  - arcfour
+  - arcfour128
+  - arcfour256
+  - blowfish-cbc
+  - cast128-cbc
+
+pqc_deprecated_ssh_macs:
+  - hmac-md5
+  - hmac-md5-96
+  - hmac-sha1
+  - hmac-sha1-96
+  - umac-64@openssh.com
+  - umac-128@openssh.com
+
+pqc_risk_levels:
+  critical:
+    score: 10
+    color: "#dc3545"
+    action: "Immediate remediation required"
+  high:
+    score: 7
+    color: "#fd7e14"
+    action: "Remediate within 30 days"
+  medium:
+    score: 4
+    color: "#ffc107"
+    action: "Remediate within 90 days"
+  low:
+    score: 1
+    color: "#198754"
+    action: "Monitor and plan transition"
+
+# CNSA 2.0 required algorithms
+pqc_cnsa2_required:
+  symmetric:
+    - name: AES-256
+      oid: "2.16.840.1.101.3.4.1.46"
+      fips: "FIPS 197"
+  hash:
+    - name: SHA-384
+      oid: "2.16.840.1.101.3.4.2.2"
+      fips: "FIPS 180-4"
+    - name: SHA-512
+      oid: "2.16.840.1.101.3.4.2.3"
+      fips: "FIPS 180-4"
+  key_exchange:
+    - name: ML-KEM-768
+      fips: "FIPS 203"
+      hybrid: "mlkem768x25519"
+    - name: ML-KEM-1024
+      fips: "FIPS 203"
+      hybrid: "mlkem1024x448"
+  signature:
+    - name: ML-DSA-65
+      fips: "FIPS 204"
+    - name: ML-DSA-87
+      fips: "FIPS 204"
+    - name: SLH-DSA-SHA2-128s
+      fips: "FIPS 205"
