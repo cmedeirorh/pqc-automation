@@ -1,4 +1,4 @@
-# pqc-automation
+# Post-Quantum Cryptography Automation
 
 Ansible automation for Post-Quantum Cryptography (PQC) compliance on Red Hat Enterprise Linux systems, aligned with the **NSA CNSA 2.0** standard and the **December 2026 NSA Cybersecurity Advisory** ("Immediate Actions to Push Toward Post-Quantum Cryptography").
 
