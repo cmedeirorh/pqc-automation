@@ -182,7 +182,6 @@
 - name: Inventory | Check GPG keys
   ansible.builtin.shell:
     cmd: |
-      rpm --import /dev/null 2>/dev/null
       gpg --list-keys --with-colons 2>/dev/null | grep -E '^(pub|uid)' | head -30 || true
       rpm -q gpg-pubkey --queryformat '%{SUMMARY}\n' 2>/dev/null | head -20 || true
   register: pqc_gpg_keys_raw

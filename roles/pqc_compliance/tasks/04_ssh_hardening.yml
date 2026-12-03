@@ -8,6 +8,7 @@
   ansible.builtin.package:
     name: openssh-server
     state: present
+  when: pqc_mode == "enforce"
 
 - name: SSH | Create PQC hardening drop-in config
   ansible.builtin.template:

@@ -3,6 +3,15 @@
   ansible.builtin.gather_facts:
   when: not ansible_facts
 
+- name: Validate phase dependencies
+  ansible.builtin.assert:
+    that:
+      - not (pqc_run_assessment | bool and not pqc_run_inventory | bool)
+    fail_msg: >
+      pqc_run_assessment requires pqc_run_inventory to also be true.
+      Assessment depends on inventory data collected in Phase 1.
+    success_msg: "Phase dependency check passed"
+
 - name: Ensure report directory exists
   ansible.builtin.file:
     path: "{{ pqc_report_dir }}"

@@ -6,6 +6,14 @@
 - name: Services | Check if httpd is installed and running
   ansible.builtin.service_facts:
 
+- name: Services | Check httpd ssl.conf exists
+  ansible.builtin.stat:
+    path: /etc/httpd/conf.d/ssl.conf
+  register: pqc_httpd_ssl_conf_stat
+  when:
+    - pqc_harden_httpd | bool
+    - "'httpd.service' in ansible_facts.services"
+
 - name: Services | Harden Apache httpd TLS configuration
   ansible.builtin.blockinfile:
     path: /etc/httpd/conf.d/ssl.conf
@@ -22,6 +30,7 @@
     - pqc_harden_httpd | bool
     - "'httpd.service' in ansible_facts.services"
     - ansible_facts.services['httpd.service'].state == 'running'
+    - pqc_httpd_ssl_conf_stat.stat.exists | default(false)
   notify: restart httpd
 
 - name: Services | Harden nginx TLS configuration
@@ -41,6 +50,7 @@
   when:
     - pqc_harden_nginx | bool
     - "'nginx.service' in ansible_facts.services"
+    - ansible_facts.services['nginx.service'].state == 'running'
   notify: restart nginx
 
 - name: Services | Harden Postfix TLS configuration
