@@ -21,7 +21,7 @@
     mode: "0750"
   when: pqc_run_report | bool
 
-- name: Phase 1 - CBOM Discovery: Catalog cryptographic dependencies
+- name: "Phase 1 - CBOM Discovery: Catalog cryptographic dependencies"
   ansible.builtin.include_tasks: 01_inventory_crypto.yml
   when: pqc_run_inventory | bool
 
